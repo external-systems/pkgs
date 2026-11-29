@@ -1,0 +1,25 @@
+# Turns on squash auto-merge for Dependabot's minor and patch bumps of
+# the actions org-ci.yml uses. The ruleset still gates the merge on
+# "ci / flake-check". Major bumps wait for the owner: every org repo
+# calls org-ci.yml@main, so a merged bump reaches all of them at once.
+name: dependabot-auto-merge
+
+on: pull_request
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: dependabot/fetch-metadata@v3
+        id: meta
+      - if: steps.meta.outputs.update-type != 'version-update:semver-major'
+        run: gh pr merge --auto --squash "$PR"
+        env:
+          PR: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -36,6 +36,10 @@ Callers pin `@main`: one maintainer, and every change to `org-ci.yml`
 lands through a PR whose own CI ran it. Dependabot (`.github/dependabot.yml`)
 keeps the actions it uses current, once, for every repo.
 
+`dependabot-auto-merge.yml` turns on squash auto-merge for its minor and
+patch bumps; they merge once `ci / flake-check` passes. Major bumps wait
+for the owner.
+
 ## Versioning
 
 The `release` job tags `<major>.<minor>.<patch>`:
