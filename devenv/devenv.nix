@@ -99,6 +99,22 @@
       };
     };
 
+    # Git hooks (cachix/git-hooks.nix, run by prek), part of every org
+    # shell. devenv reads inputs from the repo's own devenv.yaml only, so
+    # every repo has `git-hooks.follows: org-pkgs/git-hooks` there
+    # (checks.git-hooks enforces it). Entering the shell installs the
+    # hooks into the clone's hooks directory, which all its worktrees
+    # share; each worktree runs its own .pre-commit-config.yaml. A repo
+    # adds its own next to these (git-hooks.hooks.<name>).
+    git-hooks.hooks.fmt = {
+      enable = true;
+      name = "fmt";
+      # The flake's own treefmt, as CI runs it: fail on any change.
+      entry = "nix fmt -- --ci";
+      pass_filenames = false;
+      stages = ["pre-commit"];
+    };
+
     # `devenv up` serves docs and slides side by side.
     processes = {
       docs.exec = config.scripts.docs.exec;
