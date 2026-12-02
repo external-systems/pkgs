@@ -63,8 +63,11 @@ inputs.org-pkgs.url = "github:external-systems/pkgs/<immutable-rev>";
 - **Artifact metadata** — `lib.versions.matrix` exposes the full
   last-3-minors matrix per distro (`kubernetes`, `k3s`, `rke2`, commits per
   minor); `lib.versions.kubernetes` / `.k3s` / `.rke2` are latest-minor
-  aliases. `lib.cilium.manifest` is the committed base manifest,
-  `lib.cilium.imagePackageNames` lists its per-system tarball outputs, and
+  aliases. `lib.cilium.manifest` is the committed base manifest of the
+  default Cilium release, `lib.cilium.imagePackageNames` lists its
+  per-system tarball outputs, `lib.cilium.versions` lists every shipped
+  release and `lib.cilium.release "<version>"` gives one release's
+  `manifest`, `imagePackageNames` and `airgapPackageName`, and
   `lib.coredns.imageRef` is the digest-pinned CoreDNS reference.
 
 ## Version matrix (SPEC D34)
@@ -97,10 +100,18 @@ module merging in clanServices), never re-run helm values here.
 
 | Component | Artifacts |
 |---|---|
-| `manifests/cilium/1.20.3.yaml` | Cilium 1.20.3, canonical profile (`pkgs/cilium/values.nix`): KPR, native routing, multi-pool IPAM, auto-direct-node-routes off, Cilium iptables rules off, BPF masquerade+tproxy, Maglev, pmtu, dual-stack, clustermesh-apiserver without chart-generated certs, Hubble off, Gateway/Ingress off (D1) |
+| `manifests/cilium/1.20.3.yaml`, `1.20.4.yaml`, `1.20.5.yaml` (default) | Cilium 1.20.3, 1.20.4 and 1.20.5, one per shipped release, canonical profile (`pkgs/cilium/values.nix`): KPR, native routing, multi-pool IPAM, auto-direct-node-routes off, Cilium iptables rules off, BPF masquerade+tproxy, Maglev, pmtu, dual-stack, clustermesh-apiserver without chart-generated certs, Hubble off, Gateway/Ingress off (D1) |
 
-The committed manifest is regenerated with `nix run .#update-manifests`, and
-`checks.manifest-cilium-freshness` fails when it differs from a fresh render.
+Several Cilium releases ship side by side so a consumer can stage an
+upgrade, and test it, inside one evaluation (`pkgs/cilium/versions.nix`:
+`releases` keyed by chart version, `default` the newest; the flat
+`chartVersion`, `chartUrl`, `chartHash` and `images` mean the default).
+Every release has its own outputs, suffixed with the version
+(`manifest-cilium-1_20_5`, `image-cilium-agent-1_20_5`,
+`cilium-airgap-images-1_20_5`); the unsuffixed names are the default.
+The committed manifests are regenerated with `nix run .#update-manifests`,
+and `checks.manifest-cilium-freshness-<version>` fails when one differs
+from a fresh render.
 The chart generates no certificates: clustermesh-apiserver TLS auto
 generation is off and Hubble is off, so the manifest holds no Secrets and no
 private keys and every render is identical. The consumer supplies the four
@@ -114,8 +125,9 @@ a digest-pinned docker-archive tarball (dockerTools.pullImage):
 `image-cilium-clustermesh-apiserver`, plus the aggregate
 `cilium-airgap-images` directory for VM tests to preload. Each supported
 system selects its matching amd64 or arm64 image and output hash.
-`checks.cilium-airgap-completeness` enforces that the pinned set in
-`pkgs/cilium/versions.nix` matches the manifest's image references exactly.
+`checks.cilium-airgap-completeness-<version>` enforces that the pinned
+set in `pkgs/cilium/releases/<version>.nix` matches that release's
+manifest image references exactly.
 
 CoreDNS (SPEC D46): `image-coredns` — the digest-pinned upstream
 `registry.k8s.io/coredns/coredns` tarball for the clan-rendered
@@ -135,9 +147,15 @@ nix run .#update-manifests      # re-render the committed manifest from the
                                 # current pins; review with git diff
 ```
 
-Cilium chart bumps: edit `pkgs/cilium/versions.nix` (new version + hash via
-`nix store prefetch-file --json <url>`, refresh `images` from a fresh
-render's image references), then `nix run .#update-manifests`. k3s bumps ride
+Cilium releases: add `pkgs/cilium/releases/<version>.nix` (chart URL and
+hash via `nix store prefetch-file --json <url>`; `images = [];`), list it
+in `releases` of `pkgs/cilium/versions.nix`, `git add -A`, then build
+`.#manifest-cilium-<version_with_underscores>` and copy every
+`quay.io/cilium/...` reference of the render into `images` (never by hand:
+the envoy tag changes per release). Set each `sha256` to a fake hash and
+build `.#packages.{x86_64,aarch64}-linux.image-cilium-<name>-<version>`
+to read the real ones. Then `nix run .#update-manifests`. Point `default`
+at the newest release; drop a release once no consumer stages from it. k3s bumps ride
 `nix flake update nixpkgs` — verify the minors' patches still match upstream
 latest afterwards, then run `sync-locks` in the same commit so
 `devenv.yaml`/`devenv.lock` follow (`checks.lock-sync`
