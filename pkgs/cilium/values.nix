@@ -57,4 +57,12 @@
   # generates its CA and server keys (non-deterministic, committed keys) or
   # demands certs as values. Enable it day-2 with its own certificate owner.
   hubble.enabled = false;
+
+  # Metrics on (owner, 2026-12-03): the agent (9962), the operator (9963)
+  # and Envoy (9964) serve Prometheus metrics on the node's own address.
+  # No ServiceMonitor is rendered, so no Prometheus Operator CRD is needed:
+  # a scraper finds the ports through the prometheus.io annotations or a
+  # static list. The node firewall decides who reaches them.
+  prometheus.enabled = true;
+  operator.prometheus.enabled = true;
 }

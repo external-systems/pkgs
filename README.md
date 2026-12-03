@@ -100,7 +100,7 @@ module merging in clanServices), never re-run helm values here.
 
 | Component | Artifacts |
 |---|---|
-| `manifests/cilium/1.20.3.yaml`, `1.20.4.yaml`, `1.20.5.yaml` (default) | Cilium 1.20.3, 1.20.4 and 1.20.5, one per shipped release, canonical profile (`pkgs/cilium/values.nix`): KPR, native routing, multi-pool IPAM, auto-direct-node-routes off, Cilium iptables rules off, BPF masquerade+tproxy, Maglev, pmtu, dual-stack, clustermesh-apiserver without chart-generated certs, Hubble off, Gateway/Ingress off (D1) |
+| `manifests/cilium/1.20.3.yaml`, `1.20.4.yaml`, `1.20.5.yaml` (default) | Cilium 1.20.3, 1.20.4 and 1.20.5, one per shipped release, canonical profile (`pkgs/cilium/values.nix`): KPR, native routing, multi-pool IPAM, auto-direct-node-routes off, Cilium iptables rules off, BPF masquerade+tproxy, Maglev, pmtu, dual-stack, clustermesh-apiserver without chart-generated certs, Hubble off, Prometheus metrics on for the agent, the operator and Envoy (ports 9962 to 9964, no ServiceMonitor), Gateway/Ingress off (D1) |
 
 Several Cilium releases ship side by side so a consumer can stage an
 upgrade, and test it, inside one evaluation (`pkgs/cilium/versions.nix`:
