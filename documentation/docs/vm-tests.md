@@ -71,7 +71,8 @@ vmTests = {
   parallel = {                              # `vm-test --all` budget; defaults:
     cores = 16;                             #   limits.totalCores
     memorySize = 24576;                     #   limits.totalMemorySize (MiB)
-    evalJobs = 4;                           # tests evaluated at once, locally
+    evalJobs = 4;                           # tests evaluated at once, locally, at most
+    evalMemory = 4096;                      # MiB of free memory counted per evaluation
   };
 };
 ```
@@ -123,9 +124,18 @@ boots it again: it builds `vmTestsFresh.<name>`, the same test with a
 per-run id (read with `--impure`), because Nix never sends a
 `nix build --rebuild` to a remote builder.
 
+A run that skipped part of a test is **PARTIAL**, never a pass. The
+runner sees it two ways: the log has a `PHASE SKIPPED (` line (a repo's
+own phase filter prints one per skipped subtest), or `VM_PHASES` is set
+on a `--rebuild` run. The summary lists the skipped phases. A single
+test exits 0; `--all` exits non-zero, and `--resume` runs the test
+again.
+
 ### `--all`
 
-1. **Prepare**, `parallel.evalJobs` tests at a time: evaluate each test,
+1. **Prepare**, at most `parallel.evalJobs` tests at a time, and no more
+   than the free memory holds (`MemAvailable / parallel.evalMemory`, at
+   least one): evaluate each test,
    check its caps, read its size and build its driver (the VMs' system
    closures), so the next phase only boots VMs. A test whose preparation
    fails (an evaluation error, a cap, or a dropped builder connection) is
@@ -140,14 +150,14 @@ per-run id (read with `--impure`), because Nix never sends a
    timing-sensitive; its first log is `build-under-load.log`). A test that
    fails alone fails the run.
 
-Each test's `result.txt` is `passed|cached|failed <seconds> <test drv>`.
+Each test's `result.txt` is `passed|partial|cached|failed <seconds> <test drv>`.
 `--resume` reads it: a test whose last run passed for the same test
 derivation is reported `PASS … (earlier run, --resume)` and not run
 again, so an `--all` run cut short (a reboot, a lost connection)
 continues where it stopped. A changed test is a new derivation and runs.
 
-The run ends with one line per test: `PASS`, `PASS(!)`, `CACHED` or
-`FAIL`, and exits non-zero on any `FAIL`.
+The run ends with one line per test: `PASS`, `PASS(!)`, `PARTIAL`,
+`CACHED` or `FAIL`, and exits non-zero on any `FAIL` or `PARTIAL`.
 
 Arguments after `--` go to `nix build`. Build logs, the result link and
 driver output (`driver.log`, `junit.xml`, screenshots) land in
@@ -175,5 +185,5 @@ and the `--all` preparation run the same caps and lint per test.
 
 pkgs itself sets `vmTests.runnerSelfTest.enable`, which adds
 `checks.vm-test-runner`: the runner built for two stub tests and run
-against a fake `nix` (PASS, PASS(!), FAIL, CACHED, the preparation
-retry, `--resume`, `--rebuild`). It boots nothing, so CI runs it.
+against a fake `nix` (PASS, PASS(!), PARTIAL, FAIL, CACHED, the
+preparation retry, the memory limit, `--resume`, `--rebuild`). It boots nothing, so CI runs it.

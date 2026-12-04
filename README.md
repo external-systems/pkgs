@@ -66,7 +66,9 @@ inputs.org-pkgs.url = "github:external-systems/pkgs/<immutable-rev>";
   aliases. `lib.cilium.manifest` is the committed base manifest of the
   default Cilium release, `lib.cilium.imagePackageNames` lists its
   per-system tarball outputs, `lib.cilium.versions` lists every shipped
-  release and `lib.cilium.release "<version>"` gives one release's
+  release, `lib.cilium.staticPolicyPath` is the node directory the agents
+  load policy files from, `lib.cilium.ipMasqConfigMap` names the ConfigMap
+  with the non-masquerade ranges, and `lib.cilium.release "<version>"` gives one release's
   `manifest`, `imagePackageNames` and `airgapPackageName`, and
   `lib.coredns.imageRef` is the digest-pinned CoreDNS reference.
 
@@ -100,7 +102,7 @@ module merging in clanServices), never re-run helm values here.
 
 | Component | Artifacts |
 |---|---|
-| `manifests/cilium/1.20.3.yaml`, `1.20.4.yaml`, `1.20.5.yaml` (default) | Cilium 1.20.3, 1.20.4 and 1.20.5, one per shipped release, canonical profile (`pkgs/cilium/values.nix`): KPR, native routing, multi-pool IPAM, auto-direct-node-routes off, Cilium iptables rules off, BPF masquerade+tproxy, Maglev, pmtu, dual-stack, clustermesh-apiserver without chart-generated certs, Hubble off, Prometheus metrics on for the agent, the operator and Envoy (ports 9962 to 9964, no ServiceMonitor), Gateway/Ingress off (D1) |
+| `manifests/cilium/1.20.3.yaml`, `1.20.4.yaml`, `1.20.5.yaml` (default) | Cilium 1.20.3, 1.20.4 and 1.20.5, one per shipped release, canonical profile (`pkgs/cilium/values.nix`): KPR, native routing, multi-pool IPAM, auto-direct-node-routes off, Cilium iptables rules off, BPF masquerade+tproxy, the BPF ip-masq-agent (ConfigMap `kube-system/ip-masq-agent`, rendered by the consumer), ClusterIPs answer routed outside senders (`bpf.lbExternalClusterIP`), policy files from the node directory `/var/lib/clan-cnp` (`static-cnp-path`; read-only host path of type `Directory`, so an agent does not start on a node without it), Maglev, pmtu, dual-stack, clustermesh-apiserver without chart-generated certs, Hubble off, Prometheus metrics on for the agent, the operator and Envoy (ports 9962 to 9964, no ServiceMonitor), Gateway/Ingress off (D1) |
 
 Several Cilium releases ship side by side so a consumer can stage an
 upgrade, and test it, inside one evaluation (`pkgs/cilium/versions.nix`:

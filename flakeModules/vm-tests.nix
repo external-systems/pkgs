@@ -109,8 +109,8 @@ in {
 
     runnerSelfTest.enable = lib.mkEnableOption ''
       `checks.vm-test-runner`: the vm-test runner built for two stub tests
-      and run against a fake `nix` (PASS, PASS(!), FAIL, CACHED, the
-      preparation retry, --resume, --rebuild). Boots nothing. Enabled in
+      and run against a fake `nix` (PASS, PASS(!), PARTIAL, FAIL, CACHED, the
+      preparation retry, the memory limit, --resume, --rebuild). Boots nothing. Enabled in
       external-systems/pkgs, which owns the runner
     '';
 
@@ -138,8 +138,19 @@ in {
         default = 4;
         description = ''
           Tests `vm-test --all` evaluates and prepares at once on the
-          invoking machine. A large clan suite can need about 3 GB to
-          evaluate; lower this on small machines.
+          invoking machine, at most. The runner lowers it to what the
+          machine's free memory holds (`evalMemory` each), never below one.
+        '';
+      };
+      evalMemory = mkOption {
+        type = types.ints.positive;
+        default = 4096;
+        description = ''
+          MiB of free memory one evaluation of `vm-test --all` is counted
+          as. The runner reads `MemAvailable` when it starts and prepares
+          `min(evalJobs, MemAvailable / evalMemory)` tests at once, so a
+          run does not take the invoking machine out of memory. Raise it
+          in a repo whose suites evaluate many large machines.
         '';
       };
     };
@@ -295,6 +306,7 @@ in {
       budgetCores ? cfg.parallel.cores,
       budgetMemory ? cfg.parallel.memorySize,
       evalJobs ? cfg.parallel.evalJobs,
+      evalMemory ? cfg.parallel.evalMemory,
     }:
       pkgs.writeShellApplication {
         name = "vm-test";
@@ -305,6 +317,7 @@ in {
           budgetCores=${toString budgetCores}
           budgetMem=${toString budgetMemory}
           evalJobs=${toString evalJobs}
+          evalMemory=${toString evalMemory}
 
           usage() {
             cat <<'EOF'
@@ -344,6 +357,9 @@ in {
           and the first build errors (e.g. the test script linter), also saved
           as summary.txt. A build that succeeds without booting a VM (the result
           was already in the store) is reported as CACHED, never as a fresh pass.
+          A run that skipped part of the test (VM_PHASES is set, or the log has
+          a "PHASE SKIPPED (" line) is PARTIAL, never a pass: a single test
+          exits 0, --all exits 1, and --resume runs it again.
           Logs and driver output: .vm-tests/<name>/ in the repo root.
           VM tests never run in GitHub Actions or nix flake check.
           EOF
@@ -409,6 +425,7 @@ in {
             local log=$1
             {
               grep -E '(^|> )subtest: ' "$log" | sed -E 's/^vm-test-run-//; s/^/  /' || true
+              grep -E '(^|> )PHASE SKIPPED \(' "$log" | sed -E 's/^vm-test-run-//; s/^/  /' || true
               # Not nix's repeat of the last log lines ("  > ..."): each once.
               grep -E '^(vm-test-run-[^>]*> )?!!! (Test |RequestedAssertionFailed|[A-Za-z]+Error)' "$log" | sed -E 's/^vm-test-run-//' | head -n 20 || true
               grep -E '^error: |^ *> [A-Z]+[0-9]+ ' "$log" | head -n 8 || true
@@ -432,7 +449,7 @@ in {
           declare -A testDrv=()
 
           # Build one test; keep its log, summary and result
-          # (.vm-tests/<name>/result.txt: "passed|cached|failed <seconds> [testDrv]";
+          # (.vm-tests/<name>/result.txt: "passed|partial|cached|failed <seconds> [testDrv]";
           # --all knows the test's drv from its preparation).
           # $2 = 1 sends the log to the file only.
           run_build() {
@@ -460,12 +477,22 @@ in {
             if [ "$status" != 0 ]; then
               result=failed
             elif grep -E 'test script finished in' "$out/build.log" >/dev/null; then
-              result=passed
+              # A run that skipped phases proved only the phases it ran.
+              # VM_PHASES reaches the test under --rebuild (--impure) only.
+              if grep -E '(^|> )PHASE SKIPPED \(' "$out/build.log" >/dev/null \
+                || { [ "$rebuild" = 1 ] && [ -n "''${VM_PHASES:-}" ]; }; then
+                result=partial
+              else
+                result=passed
+              fi
             else
               result=cached
             fi
             {
               summarize "$out/build.log"
+              if [ "$result" = partial ]; then
+                echo "  PARTIAL: $(grep -cE '(^|> )PHASE SKIPPED \(' "$out/build.log" || true) phase(s) skipped (VM_PHASES=''${VM_PHASES:-}); not a pass of the test"
+              fi
               if [ "$result" = cached ]; then
                 echo "  CACHED: no VM booted in this run; the result is from an earlier build (--rebuild boots it again)"
                 if nix log "$out/result" > "$out/cached.log" 2>/dev/null && [ -s "$out/cached.log" ]; then
@@ -486,6 +513,7 @@ in {
               cat "$root/.vm-tests/$name/summary.txt"
               case "$result" in
                 passed) echo "vm-test: $name passed (''${secs}s)" ;;
+                partial) echo "vm-test: $name PARTIAL (''${secs}s): the phases that ran passed, the test did not run in full" ;;
                 cached) echo "vm-test: $name passed earlier (CACHED, nothing booted)" ;;
                 *) echo "vm-test: $name FAILED (''${secs}s)" ;;
               esac
@@ -578,6 +606,16 @@ in {
               cp "$(printf '%s\n' "$paths" | grep -F -- "-vm-tests-check-$t")" "$out/sizes"
             fi
           }
+          # No more evaluations at once than the free memory holds.
+          memAvailable=$(sed -n 's/^MemAvailable: *\([0-9]*\) kB$/\1/p' "''${VM_TEST_MEMINFO:-/proc/meminfo}" 2>/dev/null || true)
+          if [ -n "$memAvailable" ]; then
+            fit=$((memAvailable / 1024 / evalMemory))
+            [ "$fit" -ge 1 ] || fit=1
+            if [ "$fit" -lt "$evalJobs" ]; then
+              echo "vm-test: $((memAvailable / 1024)) MiB free, $evalMemory MiB per evaluation: $fit at a time instead of $evalJobs" >&2
+              evalJobs=$fit
+            fi
+          fi
           echo "vm-test: preparing ''${#tests[@]} tests, $evalJobs at a time (evaluation, caps, drivers)" >&2
           for t in "''${tests[@]}"; do
             while [ "$(jobs -rp | wc -l)" -ge "$evalJobs" ]; do wait -n || true; done
@@ -657,6 +695,7 @@ in {
             echo "vm-test: $t $result (''${secs}s)" >&2
             case "$result" in
               passed) results+=("PASS     $t ''${secs}s") ;;
+              partial) results+=("PARTIAL  $t ''${secs}s (phases skipped: not a pass)") ;;
               cached) results+=("CACHED   $t (nothing booted)") ;;
               *)
                 if [ -n "''${shared[$t]+set}" ]; then
@@ -675,7 +714,10 @@ in {
           for t in "''${failedRun[@]}"; do
             echo "vm-test: $t failed with other tests running; running it again alone" >&2
             cp "$root/.vm-tests/$t/build.log" "$root/.vm-tests/$t/build-under-load.log"
-            if run_build "$t" 1; then
+            if run_build "$t" 1 && grep -E '^partial ' "$root/.vm-tests/$t/result.txt" >/dev/null; then
+              read -r _ secs _ < "$root/.vm-tests/$t/result.txt"
+              results+=("PARTIAL  $t ''${secs}s (phases skipped: not a pass; failed under load first)")
+            elif grep -E '^passed ' "$root/.vm-tests/$t/result.txt" >/dev/null; then
               read -r _ secs _ < "$root/.vm-tests/$t/result.txt"
               results+=("PASS(!)  $t ''${secs}s: failed under load, passed alone (build-under-load.log)")
               echo "  WARNING: failed with other tests running, passed alone: see build-under-load.log" >> "$root/.vm-tests/$t/summary.txt"
@@ -686,7 +728,7 @@ in {
             fi
           done
           for r in "''${results[@]}"; do
-            case "$r" in FAIL*) status=1 ;; esac
+            case "$r" in FAIL* | PARTIAL*) status=1 ;; esac
           done
 
           echo "vm-test: results (logs and summaries in $root/.vm-tests/<name>/)" >&2
@@ -729,6 +771,7 @@ in {
             budgetCores = 4;
             budgetMemory = 8192;
             evalJobs = 2;
+            evalMemory = 1024;
           });
         } "bash ${./vm-test-runner-test.sh}";
       })

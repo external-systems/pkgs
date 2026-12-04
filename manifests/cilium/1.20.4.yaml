@@ -140,7 +140,7 @@ data:
   # bpf-lb-map-max specifies the maximum number of entries in bpf lb service,
   # backend and affinity maps.
   bpf-lb-map-max: "65536"
-  bpf-lb-external-clusterip: "false"
+  bpf-lb-external-clusterip: "true"
   bpf-lb-source-range-all-types: "false"
 # When Gateway API is enabled this is forced to "true" so per-backend weights
 # on TCPRoute/UDPRoute take effect (Maglev honors the LB algorithm annotation only
@@ -200,6 +200,7 @@ data:
   datapath-mode: "veth"
   enable-bpf-masquerade: "true"
   enable-masquerade-to-route-source: "false"
+  enable-ip-masq-agent: "true"
 
   enable-xt-socket-fallback: "true"
   install-no-conntrack-iptables-rules: "false"
@@ -333,6 +334,7 @@ data:
 # By putting it at the end of the ConfigMap, it's also possible to override existing properties.
 
   install-iptables-rules: false
+  static-cnp-path: /var/lib/clan-cnp
 
 ---
 # Source: cilium/templates/cilium-envoy/configmap.yaml
@@ -1274,6 +1276,9 @@ spec:
         - name: clustermesh-secrets
           mountPath: /var/lib/cilium/clustermesh
           readOnly: true
+        - name: ip-masq-agent
+          mountPath: /etc/config
+          readOnly: true
           # Needed to be able to load kernel modules
         - name: lib-modules
           mountPath: /lib/modules
@@ -1282,6 +1287,9 @@ spec:
           mountPath: /run/xtables.lock
         - name: tmp
           mountPath: /tmp
+        - mountPath: /var/lib/clan-cnp
+          name: static-cnp
+          readOnly: true
 
       initContainers:
       - name: config
@@ -1304,6 +1312,9 @@ spec:
         volumeMounts:
         - name: tmp
           mountPath: /tmp
+        - mountPath: /var/lib/clan-cnp
+          name: static-cnp
+          readOnly: true
         terminationMessagePolicy: FallbackToLogsOnError
         securityContext:
           capabilities:
@@ -1449,7 +1460,10 @@ spec:
           mountPath: /run/cilium/cgroupv2
           mountPropagation: HostToContainer
         - name: cilium-run
-          mountPath: /var/run/cilium # wait-for-kube-proxy
+          mountPath: /var/run/cilium
+        - mountPath: /var/lib/clan-cnp
+          name: static-cnp
+          readOnly: true # wait-for-kube-proxy
       # Install the CNI binaries in an InitContainer so we don't have a writable host mount in the agent
       - name: install-cni-binaries
         image: "quay.io/cilium/cilium:v1.20.4@sha256:20fe92e4c86641233a450098c158d2d29085f3419931ab6bf681d2485dedf16e"
@@ -1584,6 +1598,13 @@ spec:
                 path: local-etcd-client.crt
               - key: ca.crt
                 path: local-etcd-client-ca.crt
+      - name: ip-masq-agent
+        configMap:
+          name: ip-masq-agent
+          optional: true
+          items:
+          - key: config
+            path: ip-masq-agent
       - name: host-proc-sys-net
         hostPath:
           path: /proc/sys/net
@@ -1592,6 +1613,10 @@ spec:
         hostPath:
           path: /proc/sys/kernel
           type: Directory
+      - hostPath:
+          path: /var/lib/clan-cnp
+          type: Directory
+        name: static-cnp
 
 
 ---

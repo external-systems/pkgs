@@ -42,6 +42,13 @@ in {
     cilium = {
       inherit (versions) default;
       versions = builtins.attrNames releases;
+      # The node directory every shipped manifest loads policy files from
+      # (values.nix `static-cnp-path`; mounted read-only, type Directory).
+      # The consumer creates it on every node, or the agent does not start.
+      staticPolicyPath = (import ../../pkgs/cilium/values.nix).extraConfig.static-cnp-path;
+      # The ConfigMap (namespace kube-system, key `config`) the consumer
+      # renders with its `nonMasqueradeCIDRs` (values.nix `ipMasqAgent`).
+      ipMasqConfigMap = "ip-masq-agent";
       # The outputs of one release: release "1.20.3" → { version, manifest,
       # imagePackageNames, airgapPackageName }.
       release = version:

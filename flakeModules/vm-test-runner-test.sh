@@ -52,6 +52,7 @@ outcome=${plan%% *}
 sleep 1
 case "$outcome" in
   pass) echo "vm-test-run-$t> subtest: phase one"; echo "vm-test-run-$t> test script finished in 1.00s" ;;
+  partial) echo "vm-test-run-$t> PHASE SKIPPED (VM_PHASES): phase one"; echo "vm-test-run-$t> subtest: phase two"; echo "vm-test-run-$t> test script finished in 1.00s" ;;
   fail) echo "vm-test-run-$t> !!! Test \"phase one\" failed with error: timeout"; exit 1 ;;
   cached) : ;;
 esac
@@ -142,6 +143,40 @@ expect "--rebuild builds vmTestsFresh, --impure, remote" eval 'grep -E -- "--imp
 
 run big --resume
 expect "--resume needs --all" eval '[ $status = 2 ]'
+
+reset partial
+run big
+expect "skipped phases: PARTIAL, not passed" eval 'has "big PARTIAL" && ! has "big passed" && grep -E "^partial " .vm-tests/big/result.txt > /dev/null && [ $status = 0 ]'
+expect "PARTIAL lists the skipped phase in the summary" eval 'grep -F "PHASE SKIPPED (VM_PHASES): phase one" .vm-tests/big/summary.txt > /dev/null && grep -F "PARTIAL: 1 phase" .vm-tests/big/summary.txt > /dev/null'
+
+reset pass
+VM_PHASES=one run big --rebuild
+expect "VM_PHASES set under --rebuild: PARTIAL without a marker line" eval 'has "big PARTIAL" && [ $status = 0 ]'
+VM_PHASES=one run big
+expect "VM_PHASES without --rebuild never reaches the test: passed" has "big passed"
+
+reset partial pass
+run --all
+expect "--all with a partial test: PARTIAL, exit 1" eval 'has "PARTIAL +big" && has "PASS +small" && [ $status = 1 ]'
+rm -f "$stub"/runs-*
+echo pass > "$stub/plan-big"
+run --all --resume
+expect "--resume never accepts a partial run" eval 'runs big 1 && runs small 0 && has "PASS +big" && [ $status = 0 ]'
+
+reset "fail partial" pass
+run --all
+expect "fails under load, partial alone: PARTIAL, never PASS(!)" eval 'has "PARTIAL +big" && ! has "PASS\(!\) +big" && [ $status = 1 ]'
+
+reset pass pass
+printf 'MemTotal: 9000000 kB\nMemAvailable:    1500000 kB\n' > "$stub/meminfo"
+VM_TEST_MEMINFO=$stub/meminfo run --all
+expect "little free memory: one evaluation at a time" eval 'has "1 at a time instead of 2" && has "preparing 2 tests, 1 at a time" && [ $status = 0 ]'
+printf 'MemAvailable:    100000 kB\n' > "$stub/meminfo"
+VM_TEST_MEMINFO=$stub/meminfo run --all
+expect "less than one evaluation fits: still one" eval 'has "preparing 2 tests, 1 at a time" && [ $status = 0 ]'
+printf 'MemAvailable:    64000000 kB\n' > "$stub/meminfo"
+VM_TEST_MEMINFO=$stub/meminfo run --all
+expect "enough memory: the configured number" has "preparing 2 tests, 2 at a time"
 
 [ "$fails" = 0 ] || { echo "$fails runner self-test case(s) failed" >&2; exit 1; }
 touch "$out_path"
