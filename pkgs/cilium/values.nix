@@ -8,7 +8,35 @@
 
   routingMode = "native";
   autoDirectNodeRoutes = false;
-  extraConfig.install-iptables-rules = false;
+  extraConfig = {
+    install-iptables-rules = false;
+    # Policies from files on the node (disk-based policies): the agent
+    # loads every CiliumNetworkPolicy and CiliumClusterwideNetworkPolicy
+    # in this directory and watches it. A guard kept there holds with no
+    # API object, so nobody deletes it through the API. The consumer owns
+    # the directory (lib.cilium.staticPolicyPath) on EVERY node.
+    static-cnp-path = "/var/lib/clan-cnp";
+  };
+  # The host directory, read-only. Type `Directory`: on a node without it
+  # the agent pod does not start, so a node never runs pods without its
+  # policy files (closed, not open). Files must be real files there, not
+  # links out of the directory: the agent sees this mount only.
+  extraVolumes = [
+    {
+      name = "static-cnp";
+      hostPath = {
+        path = "/var/lib/clan-cnp";
+        type = "Directory";
+      };
+    }
+  ];
+  extraVolumeMounts = [
+    {
+      name = "static-cnp";
+      mountPath = "/var/lib/clan-cnp";
+      readOnly = true;
+    }
+  ];
   ipv4NativeRoutingCIDR = "10.0.0.0/8";
   ipv6NativeRoutingCIDR = "fd10::/16";
 
@@ -23,7 +51,19 @@
   bpf = {
     masquerade = true;
     tproxy = true;
+    # A ClusterIP answers a sender from outside the cluster that has a
+    # route to the Service range (a fabric admin). Who may send is the
+    # consumer's firewall and route policy, not this switch.
+    lbExternalClusterIP = true;
   };
+
+  # The BPF ip-masq-agent: pods keep their own address toward the ranges
+  # of ConfigMap kube-system/ip-masq-agent (key `config`,
+  # `nonMasqueradeCIDRs`), and are masqueraded toward everything else.
+  # The chart mounts that ConfigMap at /etc/config (optional); the agent
+  # exits when the option is on without the mount. No `config` here: the
+  # ranges are per cluster, so the consumer renders the ConfigMap.
+  ipMasqAgent.enabled = true;
 
   cni = {
     chainingMode = "none";
