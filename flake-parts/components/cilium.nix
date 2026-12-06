@@ -49,7 +49,7 @@ in {
       # The ConfigMap (namespace kube-system, key `config`) the consumer
       # renders with its `nonMasqueradeCIDRs` (values.nix `ipMasqAgent`).
       ipMasqConfigMap = "ip-masq-agent";
-      # The outputs of one release: release "1.20.3" → { version, manifest,
+      # The outputs of one release: release "1.20.5" → { version, manifest,
       # imagePackageNames, airgapPackageName }.
       release = version:
         if releases ? ${version}

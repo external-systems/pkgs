@@ -1,15 +1,25 @@
-# Canonical fleet-uniform Cilium profile (SPEC §5.4, D1, D26). Rendered into
-# manifests/cilium/<chartVersion>.yaml at update time; consumers merge
-# per-cluster variation on top via kubenix module merging — cluster name/id,
-# k8sServiceHost/Port, devices, MTU, nodeIPAM, CiliumPodIPPool CIDRs, and
-# clustermesh peers are all layer-2 and deliberately absent here.
+# Canonical fleet-uniform Cilium profile (SPEC §5.4, D1, D26): the single
+# source of every static value. Rendered into manifests/cilium/<version>.yaml
+# at update time; consumers merge only per-cluster facts on top — cluster
+# name/id, k8sServiceHost/Port, devices, direct routing device, NodePort
+# addresses, MTU, native-routing CIDRs, operator replicas, the mesh size,
+# CiliumPodIPPool CIDRs and clustermesh peers.
 {
   kubeProxyReplacement = true;
 
   routingMode = "native";
   autoDirectNodeRoutes = false;
   extraConfig = {
-    install-iptables-rules = false;
+    # Cilium's datapath rules (iptables-nft: nftables tables in the
+    # kernel, no legacy x_tables). Cilium 1.20 does not start without them
+    # under kube-proxy replacement or BPF masquerade, and the L7 proxy
+    # needs their TPROXY rules: netkit refuses BPF TPROXY, so this is the
+    # only L7 path.
+    install-iptables-rules = true;
+    # A Service's `loadBalancerSourceRanges` guard every front of it, its
+    # NodePort included (Cilium's default guards the LoadBalancer address
+    # only).
+    bpf-lb-source-range-all-types = true;
     # Policies from files on the node (disk-based policies): the agent
     # loads every CiliumNetworkPolicy and CiliumClusterwideNetworkPolicy
     # in this directory and watches it. A guard kept there holds with no
@@ -41,6 +51,15 @@
   ipv6NativeRoutingCIDR = "fd10::/16";
 
   ipam.mode = "multi-pool";
+
+  # Every LoadBalancer address comes from an LB-IPAM pool: no Node IPAM (a
+  # Service on a node address takes the node's own ports past its
+  # firewall). A Service that names no pool gets no address.
+  defaultLBServiceIPAM = "lbipam";
+  nodeIPAM.enabled = false;
+  # The BGP v2 control plane: explicit pools allocate under the BGP class
+  # and the consumer renders the BGP resources.
+  bgpControlPlane.enabled = true;
 
   # Dual-stack inside, always (invariant 2).
   ipv4.enabled = true;
@@ -81,9 +100,43 @@
 
   operator.replicas = 1;
 
-  # D1: Cilium is networking-only, permanently.
+  # The agent rolls one node at a time: the datapath forwards while an
+  # agent restarts, and a second node down at once would cost capacity.
+  updateStrategy = {
+    type = "RollingUpdate";
+    rollingUpdate.maxUnavailable = 1;
+  };
+
+  # The L7 proxy stays on (HTTP and DNS policy rules, L7 visibility):
+  # Envoy runs as its own DaemonSet (`external-envoy-proxy`). North-south
+  # L7 is never Cilium's (D1). One node at a time, a pod counts as ready
+  # after 10 s, and Envoy gets time to drain on stop (chart default 1 s).
+  # Measured RSS about 50 MB: a memory limit, no CPU limit.
+  envoy = {
+    updateStrategy = {
+      type = "RollingUpdate";
+      rollingUpdate.maxUnavailable = 1;
+    };
+    minReadySeconds = 10;
+    terminationGracePeriodSeconds = 15;
+    resources = {
+      requests = {
+        cpu = "50m";
+        memory = "64Mi";
+      };
+      limits.memory = "512Mi";
+    };
+  };
+
+  # The DNS proxy (DNS policy rules) on a fixed port, not one the OS picks
+  # at each start: a listener the node firewall and the docs can name.
+  dnsProxy.proxyPort = 10094;
+
+  # D1: no north-south L7 in Cilium, permanently. Gateway API and Ingress
+  # belong to Envoy Gateway (day 2); no CiliumEnvoyConfig.
   gatewayAPI.enabled = false;
   ingressController.enabled = false;
+  envoyConfig.enabled = false;
 
   # Socket LB, stated: kube-proxy replacement turns it on anyway, so the
   # rendered `bpf-lb-sock` says what the agent runs. A pod's connect() to a
@@ -98,7 +151,11 @@
     bbr = true;
   };
 
-  loadBalancer.algorithm = "maglev";
+  loadBalancer = {
+    algorithm = "maglev";
+    # D1: no L7 Service load balancing through Envoy.
+    l7.backend = "disabled";
+  };
   pmtuDiscovery.enabled = true;
 
   # §5.5: every eligible cluster runs clustermesh-apiserver from first boot;
@@ -115,10 +172,56 @@
     apiserver.tls.auto.enabled = false;
   };
 
-  # D1: networking only, so Hubble is off. With Hubble on, the chart either
-  # generates its CA and server keys (non-deterministic, committed keys) or
-  # demands certs as values. Enable it day-2 with its own certificate owner.
-  hubble.enabled = false;
+  # Hubble, Relay and UI: always on (owner, 2026-12-06). No chart-made
+  # certificates: the consumer supplies the Secrets `hubble-server-certs`
+  # (the agent's server certificate, SAN `*.<cluster>.hubble-grpc.cilium.io`)
+  # and `hubble-relay-client-certs`, so a render stays deterministic and no
+  # key is committed. The agent serves the peer service on 4244 and
+  # metrics on 9965; the node firewall decides who reaches them. The UI
+  # has no auth: it stays a ClusterIP Service.
+  hubble = {
+    enabled = true;
+    tls = {
+      enabled = true;
+      auto.enabled = false;
+      server.existingSecret = "hubble-server-certs";
+    };
+    # Workload labels only, no IP labels: cardinality stays bounded
+    # (probe 2026-12-06: 277 series against 370 with IP labels).
+    metrics = {
+      enableOpenMetrics = true;
+      enabled = [
+        "dns"
+        "drop"
+        "tcp"
+        "flow"
+        "icmp"
+        "httpV2:exemplars=true;labelsContext=source_namespace,source_workload,destination_namespace,destination_workload,traffic_direction"
+      ];
+    };
+    # Flows keep no credentials: no URL query, no user info, no
+    # Authorization or Cookie header.
+    redact = {
+      enabled = true;
+      http = {
+        urlQuery = true;
+        userInfo = true;
+        headers.deny = [
+          "Authorization"
+          "Cookie"
+        ];
+      };
+    };
+    relay = {
+      enabled = true;
+      replicas = 1;
+      tls.client.existingSecret = "hubble-relay-client-certs";
+    };
+    ui = {
+      enabled = true;
+      replicas = 1;
+    };
+  };
 
   # Metrics on (owner, 2026-12-03): the agent (9962), the operator (9963)
   # and Envoy (9964) serve Prometheus metrics on the node's own address.
