@@ -244,12 +244,20 @@ then build all three and their `passthru.tests` (`help`, `proxy`).
 
 ## Odoo overlay
 
-`overlays.odoo` (also in `overlays.default`, and as `packages.<system>.odoo19`)
-replaces nixpkgs' `odoo19`, which does not evaluate or build as shipped:
-its `pypdf2` dependency is marked insecure, and its `makeWrapperArgs` break
-the wrapper. The fixed package uses `pypdf` (Odoo 19 has a backend for it)
-and passes the wrapper arguments correctly. Each fix is documented in
-`pkgs/odoo/package.nix` and drops once nixpkgs carries it.
+`overlays.odoo` (also in `overlays.default`, and as `packages.<system>.odoo20`
+and `packages.<system>.odoo19`) carries two Odoo packages:
+
+- `odoo20`: Odoo 20.0, built in `pkgs/odoo/odoo20.nix` from Odoo's nightly
+  source archive (`https://nightly.odoo.com/20.0/nightly/src/`). nixpkgs
+  has no `odoo20` yet. Bump: set `odooRelease` to the newest
+  `odoo_20.0.<date>.zip` and update the hash.
+- `odoo19`: replaces nixpkgs' `odoo19`, which does not evaluate or build as
+  shipped: its `pypdf2` dependency is marked insecure, and its
+  `makeWrapperArgs` break the wrapper. The fixed package uses `pypdf` (Odoo
+  19 has a backend for it) and passes the wrapper arguments correctly.
+  Each fix is documented in `pkgs/odoo/odoo19.nix` and drops once nixpkgs
+  carries it.
+
 external-systems/modules `hostSpec.services.odoo` runs it.
 
 ## AI coding agents overlay

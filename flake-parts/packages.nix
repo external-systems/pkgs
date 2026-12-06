@@ -42,6 +42,7 @@
           k3s_1_36
           k3s_1_37
           odoo19
+          odoo20
           ;
       }
       // tools
