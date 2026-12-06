@@ -111,7 +111,7 @@ data:
   # custom-cni-conf to "true", otherwise Cilium may overwrite the configuration.
   custom-cni-conf: "false"
   enable-bpf-clock-probe: "false"
-  enable-bpf-tproxy: "true"
+  enable-bpf-tproxy: "false"
   # If you want cilium monitor to aggregate tracing for packets, set this level
   # to "low", "medium", or "maximum". The higher the level, the less packets
   # that will be seen in monitor output.
@@ -131,6 +131,7 @@ data:
   # Specifies the ratio (0.0-1.0] of total system memory to use for dynamic
   # sizing of the TCP CT, non-TCP CT, NAT and policy BPF maps.
   bpf-map-dynamic-size-ratio: "0.0025"
+  enable-host-legacy-routing: "false"
   # bpf-policy-map-max specifies the maximum number of entries in endpoint
   # policy map (per endpoint)
   bpf-policy-map-max: "16384"
@@ -197,7 +198,7 @@ data:
   enable-ipv6-big-tcp: "false"
   enable-ipv6-masquerade: "true"
   enable-tcx: "true"
-  datapath-mode: "veth"
+  datapath-mode: "netkit"
   enable-bpf-masquerade: "true"
   enable-masquerade-to-route-source: "false"
   enable-ip-masq-agent: "true"
@@ -208,6 +209,9 @@ data:
 
   auto-direct-node-routes: "false"
   direct-routing-skip-unreachable: "false"
+  enable-bandwidth-manager: "true"
+  enable-bbr: "true"
+  enable-bbr-hostns-only: "false"
 
 
   ipv4-native-routing-cidr: 10.0.0.0/8
@@ -221,7 +225,7 @@ data:
   kube-proxy-replacement: "true"
   kube-proxy-replacement-healthz-bind-address: ""
   enable-no-service-endpoints-routable: "true"
-  bpf-lb-sock: "false"
+  bpf-lb-sock: "true"
   enable-health-check-nodeport: "true"
   enable-dynamic-source-lookup-nodeport: "false"
   enable-health-check-loadbalancer-ip: "false"
