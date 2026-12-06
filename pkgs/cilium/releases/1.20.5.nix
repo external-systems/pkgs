@@ -48,5 +48,35 @@
         arm64 = "sha256-s3V55DoNpvWVTCxFq0ddA6fHX2iQENLljMOkVvjoj48=";
       };
     }
+    {
+      name = "hubble-relay";
+      repo = "quay.io/cilium/hubble-relay";
+      tag = "v1.20.5";
+      digest = "sha256:d0b3f5b944adc4a79f82ac51bcdc2d723b734c2c97872d8551626ad48b3c5538";
+      sha256 = {
+        amd64 = "sha256-uQ0IfiPXllAsYstNd52cw/yoS2YENFrdfWM/sqwjzyk=";
+        arm64 = "sha256-MRGLPCiqPohDv0kQmb82kgwrQBrdQk0DOvB940/zCoU=";
+      };
+    }
+    {
+      name = "hubble-ui-backend";
+      repo = "quay.io/cilium/hubble-ui-backend";
+      tag = "v0.13.6";
+      digest = "sha256:83b3fc763f3d49948c306bf49b08277383e195904b9ca5c0c0022b2112628787";
+      sha256 = {
+        amd64 = "sha256-uStaFRhhxie+j7vhKA+meSWiX/p7FPMe5IxDfVMZmVU=";
+        arm64 = "sha256-mnc05B00kn7rJI4sO0vCMzguAdRfozMTd0Qx44evDgc=";
+      };
+    }
+    {
+      name = "hubble-ui";
+      repo = "quay.io/cilium/hubble-ui";
+      tag = "v0.13.6";
+      digest = "sha256:049a80a03585c043d0c3121bdc518c72b0fd42bae07e4bcce0fdb8f1e88041d0";
+      sha256 = {
+        amd64 = "sha256-Q+YA34Kj/eJoA8I+Xm0ng7jgo6mEWsPP/54dZw1kJnU=";
+        arm64 = "sha256-kG2cW6hcdu8h+4B5YpT+twy4XFrtsT8AXpWop/Tn8UU=";
+      };
+    }
   ];
 }

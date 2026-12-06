@@ -8,7 +8,6 @@
 # `chartUrl`, `chartHash`, `images`) are the default release.
 let
   releases = {
-    "1.20.3" = import ./releases/1.20.3.nix;
     "1.20.4" = import ./releases/1.20.4.nix;
     "1.20.5" = import ./releases/1.20.5.nix;
   };
