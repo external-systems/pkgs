@@ -50,7 +50,16 @@
 
   bpf = {
     masquerade = true;
-    tproxy = true;
+    # BPF TPROXY does not work with netkit: the L7 proxy (Envoy) uses the
+    # iptables TPROXY path instead.
+    tproxy = false;
+    # BPF host routing, stated so the chart's default never decides it:
+    # forwarded packets skip the host stack (no iptables, no conntrack)
+    # between the device and the pod.
+    hostLegacyRouting = false;
+    # netkit pod devices instead of veth: the pod's traffic enters BPF
+    # without a hop through the host's backlog queue. Needs kernel >= 6.7.
+    datapathMode = "netkit";
     # A ClusterIP answers a sender from outside the cluster that has a
     # route to the Service range (a fabric admin). Who may send is the
     # consumer's firewall and route policy, not this switch.
@@ -75,6 +84,19 @@
   # D1: Cilium is networking-only, permanently.
   gatewayAPI.enabled = false;
   ingressController.enabled = false;
+
+  # Socket LB, stated: kube-proxy replacement turns it on anyway, so the
+  # rendered `bpf-lb-sock` says what the agent runs. A pod's connect() to a
+  # Service picks the backend at the socket, before any packet exists.
+  socketLB.enabled = true;
+
+  # The bandwidth manager (EDT pacing, `kubernetes.io/egress-bandwidth`)
+  # and BBR congestion control for pods. BBR needs kernel >= 5.18 (the
+  # skb timestamps survive the netns switch).
+  bandwidthManager = {
+    enabled = true;
+    bbr = true;
+  };
 
   loadBalancer.algorithm = "maglev";
   pmtuDiscovery.enabled = true;
