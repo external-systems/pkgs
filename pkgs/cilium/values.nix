@@ -67,8 +67,23 @@
   enableIPv4Masquerade = true;
   enableIPv6Masquerade = true;
 
+  # The connection-tracking clock: jiffies when the kernel's BPF offers
+  # them (the CT map needs no nanoseconds; cheaper per packet). Set at
+  # cluster creation only: a switch on a running node reads the old
+  # ktime stamps as jiffies (Cilium tuning guide).
+  bpfClockProbe = true;
+
   bpf = {
     masquerade = true;
+    # Per-CPU pools for the CT and NAT maps: no shared LRU lock under a
+    # flood of new connections (an edge backend tracks every client
+    # connection). The maps are sized from 1 % of the node's memory (about
+    # 330 MiB on 32 GiB; Cilium's minimum sizes on small nodes); the
+    # chart's 0.25 % would leave each CPU's pool small. Upstream supports
+    # the per-CPU pools only with dynamic sizing. Set at cluster creation:
+    # switching recreates the maps.
+    distributedLRU.enabled = true;
+    mapDynamicSizeRatio = 0.01;
     # BPF TPROXY does not work with netkit: the L7 proxy (Envoy) uses the
     # iptables TPROXY path instead.
     tproxy = false;
