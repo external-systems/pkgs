@@ -153,6 +153,14 @@
 
   loadBalancer = {
     algorithm = "maglev";
+    # No XDP acceleration, stated so the chart's default never decides it
+    # (clanServices D99, probe 2026-12-07). With WireGuard links in
+    # `devices`, `native` makes every agent fatal (WireGuard has no driver
+    # XDP); `best-effort` translates a ClusterIP at the driver, ahead of
+    # the consumer's tcx destination guard, and redirects a remote
+    # backend's packet into WireGuard, where it is dropped. A Service with
+    # `externalTrafficPolicy: Local` is handed to tc anyway.
+    acceleration = "disabled";
     # D1: no L7 Service load balancing through Envoy.
     l7.backend = "disabled";
   };
