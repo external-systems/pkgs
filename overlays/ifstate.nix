@@ -7,8 +7,14 @@ final: prev: let
   };
 in {
   # IfState 2.5 moved to the src/ Python layout and uv_build. The pure
-  # pyroute2 variant avoids the optional Rust accelerator.
+  # pyroute2 variant: nixpkgs (since 2026-11) adds the optional Rust
+  # accelerator `libifstate-rs` 0.4.2, which packs a route's table into
+  # one byte and fails on a table above 255 ("OverflowError: number too
+  # large to fit in target type ... while processing 'table'";
+  # clanServices netif uses table 300 for a DHCP link). IfState runs the
+  # same config on pyroute2 alone.
   ifstate = prev.ifstate.overridePythonAttrs (old: {
+    dependencies = builtins.filter (dep: (dep.pname or "") != "libifstate-rs") (old.dependencies or []);
     version = "2.5.4";
     src = ifstateSrc;
     build-system = [final.python3Packages.uv-build];
