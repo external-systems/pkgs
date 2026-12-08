@@ -16,10 +16,6 @@
     # needs their TPROXY rules: netkit refuses BPF TPROXY, so this is the
     # only L7 path.
     install-iptables-rules = true;
-    # A Service's `loadBalancerSourceRanges` guard every front of it, its
-    # NodePort included (Cilium's default guards the LoadBalancer address
-    # only).
-    bpf-lb-source-range-all-types = true;
     # Policies from files on the node (disk-based policies): the agent
     # loads every CiliumNetworkPolicy and CiliumClusterwideNetworkPolicy
     # in this directory and watches it. A guard kept there holds with no
@@ -98,6 +94,22 @@
     # route to the Service range (a fabric admin). Who may send is the
     # consumer's firewall and route policy, not this switch.
     lbExternalClusterIP = true;
+    # A Service's `loadBalancerSourceRanges` guard every front of it, its
+    # NodePort included (Cilium's default guards the LoadBalancer address
+    # only). The chart value, not extraConfig: the ConfigMap holds the key
+    # once.
+    lbSourceRangeAllTypes = true;
+  };
+
+  # CPU and memory requests (no CPU limits): a container without a request
+  # gets the smallest CPU weight, and on a busy node the agent then misses
+  # its BGP keepalives to FRR (3 s, hold 9 s) and the node's routes leave
+  # the fabric. The agent also runs as system-node-critical (the chart's
+  # default, read back by the consumer). Sizes from the upstream examples
+  # and the probe runs.
+  resources.requests = {
+    cpu = "100m";
+    memory = "512Mi";
   };
 
   # The BPF ip-masq-agent: pods keep their own address toward the ranges
@@ -113,7 +125,15 @@
     exclusive = true;
   };
 
-  operator.replicas = 1;
+  operator = {
+    replicas = 1;
+    # Metrics on 9963 (see `prometheus` below).
+    prometheus.enabled = true;
+    resources.requests = {
+      cpu = "50m";
+      memory = "128Mi";
+    };
+  };
 
   # The agent rolls one node at a time: the datapath forwards while an
   # agent restarts, and a second node down at once would cost capacity.
@@ -192,7 +212,21 @@
     # from its own PKI (clanServices: clan vars). With auto generation off
     # the chart renders no CA, no keys and no Secrets, so a render is
     # deterministic and no private key is committed.
-    apiserver.tls.auto.enabled = false;
+    apiserver = {
+      tls.auto.enabled = false;
+      resources.requests = {
+        cpu = "50m";
+        memory = "64Mi";
+      };
+      etcd.resources.requests = {
+        cpu = "50m";
+        memory = "64Mi";
+      };
+      kvstoremesh.resources.requests = {
+        cpu = "25m";
+        memory = "64Mi";
+      };
+    };
   };
 
   # Hubble, Relay and UI: always on (owner, 2026-12-06). No chart-made
@@ -202,6 +236,13 @@
   # key is committed. The agent serves the peer service on 4244 and
   # metrics on 9965; the node firewall decides who reaches them. The UI
   # has no auth: it stays a ClusterIP Service.
+  #
+  # Relay serves the flows of the whole mesh, so it serves TLS and asks
+  # every client for a certificate of the Hubble CA (mutual TLS): a pod
+  # without one reads nothing. The consumer supplies the Secrets
+  # `hubble-relay-server-certs` (SAN `*.hubble-relay.cilium.io`) and
+  # `hubble-ui-client-certs` (the UI's client certificate); each holds
+  # `ca.crt`, the Hubble CA.
   hubble = {
     enabled = true;
     tls = {
@@ -238,11 +279,31 @@
     relay = {
       enabled = true;
       replicas = 1;
-      tls.client.existingSecret = "hubble-relay-client-certs";
+      tls = {
+        client.existingSecret = "hubble-relay-client-certs";
+        server = {
+          enabled = true;
+          mtls = true;
+          existingSecret = "hubble-relay-server-certs";
+        };
+      };
+      resources.requests = {
+        cpu = "50m";
+        memory = "64Mi";
+      };
     };
     ui = {
       enabled = true;
       replicas = 1;
+      tls.client.existingSecret = "hubble-ui-client-certs";
+      backend.resources.requests = {
+        cpu = "10m";
+        memory = "32Mi";
+      };
+      frontend.resources.requests = {
+        cpu = "10m";
+        memory = "32Mi";
+      };
     };
   };
 
@@ -252,5 +313,4 @@
   # a scraper finds the ports through the prometheus.io annotations or a
   # static list. The node firewall decides who reaches them.
   prometheus.enabled = true;
-  operator.prometheus.enabled = true;
 }

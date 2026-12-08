@@ -114,11 +114,17 @@ in {
           committed = committed version;
           inherit rendered;
         };
-        # Every image reference in the committed manifest must be covered by
-        # the pinned airgap set (and vice versa) — guards drift between a
-        # chart/values bump and the release's images.
+        # Every image reference in the committed manifest, from any
+        # registry, must be digest-pinned and covered by the pinned airgap
+        # set (and vice versa): guards drift between a chart/values bump and
+        # the release's images.
         "cilium-airgap-completeness-${s}" = pkgs.runCommand "cilium-airgap-completeness-${s}" {} ''
-          grep -o 'quay\.io/cilium/[^"]*' ${committed version} | sort -u > manifest-images
+          grep -oE '^[[:space:]-]*image:[[:space:]]*"?[^"[:space:]]+' ${committed version} \
+            | sed -E 's/^[[:space:]-]*image:[[:space:]]*"?//' | sort -u > manifest-images
+          if grep -v '@sha256:' manifest-images; then
+            echo "the committed manifest of ${version} references images without a digest (above)" >&2
+            exit 1
+          fi
           cat > pinned-images <<EOF
           ${builtins.concatStringsSep "\n" (map (img: "${img.repo}:${img.tag}@${img.digest}") release.images)}
           EOF

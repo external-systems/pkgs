@@ -127,9 +127,18 @@ per-run id (read with `--impure`), because Nix never sends a
 A run that skipped part of a test is **PARTIAL**, never a pass. The
 runner sees it two ways: the log has a `PHASE SKIPPED (` line (a repo's
 own phase filter prints one per skipped subtest), or `VM_PHASES` is set
-on a `--rebuild` run. The summary lists the skipped phases. A single
-test exits 0; `--all` exits non-zero, and `--resume` runs the test
-again.
+on a `--rebuild` run. The summary lists the skipped phases, and
+`--resume` runs the test again.
+
+The exit status is the result of this run:
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Passed, with VMs booted in this run (`--all`: no FAIL or PARTIAL) |
+| 1 | A failure (`--all`: any FAIL or PARTIAL) |
+| 2 | A usage error |
+| 3 | PARTIAL (one test): phases were skipped |
+| 4 | CACHED, nothing booted: one test, or `--all` when every result is CACHED |
 
 ### `--all`
 
