@@ -2,8 +2,9 @@
 # own nixpkgs package set to get the pinned, source-built distro runtimes.
 # The builder expressions come from the CONSUMER's nixpkgs (prev.path) — any
 # nixpkgs recent enough to ship pkgs/applications/networking/cluster/rke2/builder.nix
-# and k3s 1_35–1_37 works; the versions/hashes are pinned here (SPEC D34:
-# last 3 k8s minors per distro, latest patch each).
+# and pkgs/applications/networking/cluster/k3s/builder.nix works; the
+# versions/hashes are pinned here (SPEC D34: last 3 k8s minors per distro,
+# latest patch each).
 final: prev: let
   # nixpkgs tops out at rke2 1_36 (and one patch behind on 1_35/1_36), so
   # every minor rides the local tables in pkgs/rke2/versions/. When nixpkgs
@@ -29,6 +30,22 @@ final: prev: let
           overrideModAttrs = old.passthru.overrideModAttrs or (_: _: {});
         };
     });
+  mkK3s = minor: let
+    k3sBuilder =
+      import
+      (prev.path + "/pkgs/applications/networking/cluster/k3s/builder.nix")
+      final.lib
+      (import ../pkgs/k3s/versions/${minor}/versions.nix);
+  in
+    (final.callPackage k3sBuilder {}).overrideAttrs (old: {
+      # nixpkgs' tests attr indexes nixosTests.k3s by nixpkgs' own minors.
+      passthru =
+        removeAttrs old.passthru ["tests"]
+        // {
+          updateScript = null;
+          overrideModAttrs = old.passthru.overrideModAttrs or (_: _: {});
+        };
+    });
 in {
   rke2_1_35 = mkRke2 "1_35";
   rke2_1_36 = mkRke2 "1_36";
@@ -36,8 +53,11 @@ in {
   # Distro default: latest pinned minor.
   rke2 = final.rke2_1_37;
 
-  # nixpkgs already source-builds exactly the pinned k3s patches — re-export
-  # them as the pinned artifacts.
-  inherit (prev) k3s_1_35 k3s_1_36 k3s_1_37;
+  # k3s rides nixpkgs' builder with the local tables in pkgs/k3s/versions/
+  # (copied from nixpkgs master): nixos-unstable lags the upstream patch
+  # releases, and D34 wants the latest patch on the day pkgs bumps.
+  k3s_1_35 = mkK3s "1_35";
+  k3s_1_36 = mkK3s "1_36";
+  k3s_1_37 = mkK3s "1_37";
   k3s = final.k3s_1_37;
 }

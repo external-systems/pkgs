@@ -17,11 +17,11 @@ in
     inherit releases default;
     chartVersion = default;
 
-    # Kubernetes minors the pinned Cilium supports (upstream support matrix
-    # for the 1.20 series; every shipped release is 1.20.x). The D34
-    # support-window gate — an eval warning in flake-parts/lib.nix
-    # (componentSupport), never a check — warns when a pinned distro minor
-    # is not listed.
-    k8sMinors = ["1.33" "1.34" "1.35" "1.36" "1.37"];
+    # Kubernetes minors the pinned Cilium supports: the upstream support
+    # matrix of the 1.20 series (docs.cilium.io v1.20, "Kubernetes
+    # compatibility"); every shipped release is 1.20.x. 1.37 is not listed
+    # yet. lib.versions.supportedMinors and defaultMinor read this list
+    # (SPEC D34); the consumer refuses an unlisted minor.
+    k8sMinors = ["1.33" "1.34" "1.35" "1.36"];
   }
   // releases.${default}

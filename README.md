@@ -44,10 +44,10 @@ inputs.org-pkgs.url = "github:external-systems/pkgs/<immutable-rev>";
   nix-vscode-extensions, this flake's only non-core inputs) are also
   exported separately. Applying the default overlay gives you the pinned
   artifacts as `pkgs.rke2` / `pkgs.k3s_1_36` / `pkgs.ifstate`.
-  `overlays.ifstate` is the host-networking set: IfState 2.5.1 and two
+  `overlays.ifstate` is the host-networking set: IfState 2.5.4 and two
   dhcpcd attributes. nixpkgs ships dhcpcd 10.3.2, which loses leases
   after a carrier change and has four CVEs. `dhcpcd_latest` is the
-  unpatched upstream 10.5.2; clanServices netif runs it. `dhcpcd` stays
+  unpatched upstream 10.5.3; clanServices netif runs it. `dhcpcd` stays
   10.3.2 with the two upstream lost-lease commits, because 10.5 does
   not start under the NixOS `dhcpcd.service` until nixpkgs#562813
   lands. Both overrides drop out once nixpkgs catches up. A package
@@ -55,10 +55,11 @@ inputs.org-pkgs.url = "github:external-systems/pkgs/<immutable-rev>";
   repo: the upstream release when it works, a patch only when it does
   not. The builder
   expressions come from the consumer's nixpkgs: rke2 needs any nixpkgs
-  shipping `pkgs/applications/networking/cluster/rke2/builder.nix` (all
-  version data is pinned locally in `pkgs/rke2/versions/`); k3s rides the
-  consumer's `k3s_1_35`/`k3s_1_36`/`k3s_1_37` builders, so consumer nixpkgs
-  must ship those minors at the pinned patches. Following this flake's
+  shipping `pkgs/applications/networking/cluster/rke2/builder.nix` and
+  `.../k3s/builder.nix` (all version data is pinned locally in
+  `pkgs/rke2/versions/` and `pkgs/k3s/versions/`; the k3s tables are
+  copied from nixpkgs master, since nixos-unstable lags the upstream
+  patch releases). Following this flake's
   `nixpkgs` input is the supported way to keep that contract aligned.
 - **Artifact metadata** — `lib.versions.matrix` exposes the full
   last-3-minors matrix per distro (`kubernetes`, `k3s`, `rke2`, commits per
@@ -79,17 +80,21 @@ parity enforced by `checks.k8s-version-parity-<minor>`:
 
 | minor | rke2 | k3s |
 |---|---|---|
-| 1.35 | v1.35.9+rke2r1 (source-built, local table) | v1.35.9+k3s1 (nixpkgs) |
-| 1.36 | v1.36.5+rke2r1 (source-built, local table) | v1.36.5+k3s1 (nixpkgs) |
-| 1.37 | v1.37.1+rke2r1 (source-built, local table) | v1.37.1+k3s1 (nixpkgs) |
+| 1.35 | v1.35.11+rke2r1 (source-built, local table) | v1.35.11+k3s1 (source-built, local table) |
+| 1.36 | v1.36.7+rke2r1 (source-built, local table) | v1.36.7+k3s1 (source-built, local table) |
+| 1.37 | v1.37.3+rke2r1 (source-built, local table) | v1.37.3+k3s1 (source-built, local table) |
 
 `packages.rke2` / `packages.k3s` alias the latest minor; per-minor attrs are
 `rke2_1_35` / `k3s_1_35` / …. Release-tag pins only. rke2 ldflag component
 versions come from each tag's own `scripts/version.sh`.
 
-Support-window gate (D34): `lib.versions` emits an eval **warning** (never a
-failure) when Cilium's upstream support matrix does not list a pinned k8s
-minor. Today: no warnings — Cilium 1.20 supports 1.33–1.37.
+Support window (D34): `lib.versions.componentSupport` lists the
+Kubernetes minors each pinned component supports (from its upstream
+matrix), `lib.versions.supportedMinors` the packaged minors every component
+lists, and `lib.versions.defaultMinor` the newest of them. pkgs packages
+every distro minor; the consumer refuses an unlisted one (clanServices
+does, at eval). Today Cilium 1.20 lists 1.33 to 1.36, so 1.37 is packaged
+but not supported, and the default minor is 1.36.
 
 ## Committed manifests (SPEC D26 layer 1)
 
@@ -102,7 +107,7 @@ module merging in clanServices), never re-run helm values here.
 
 | Component | Artifacts |
 |---|---|
-| `manifests/cilium/1.20.4.yaml`, `1.20.5.yaml` (default) | Cilium 1.20.4 and 1.20.5, one per shipped release, canonical profile (`pkgs/cilium/values.nix`, the single source of every static value): KPR, native routing, multi-pool IPAM, LB-IPAM only (no Node IPAM), the BGP v2 control plane, auto-direct-node-routes off, Cilium's datapath rules on (`install-iptables-rules`: iptables-nft, needed by KPR, BPF masquerade and the L7 proxy), source ranges on every Service front (`bpf-lb-source-range-all-types`), netkit datapath (kernel >= 6.7), BPF host routing, BPF masquerade (BPF TPROXY off: it does not work with netkit, the L7 proxy uses iptables TPROXY), socket LB, bandwidth manager with BBR (kernel >= 5.18), the BPF ip-masq-agent (ConfigMap `kube-system/ip-masq-agent`, rendered by the consumer), ClusterIPs answer routed outside senders (`bpf.lbExternalClusterIP`), policy files from the node directory `/var/lib/clan-cnp` (`static-cnp-path`; read-only host path of type `Directory`, so an agent does not start on a node without it), Maglev, the CT clock from jiffies (`bpfClockProbe`), per-CPU CT and NAT pools with maps sized from 1 % of memory (`bpf.distributedLRU`, `bpf.mapDynamicSizeRatio`), no XDP acceleration (`loadBalancer.acceleration` disabled), pmtu, dual-stack, the agent and Envoy roll one node at a time, Envoy with requests, a memory limit and a 15 s drain, the DNS proxy on port 10094, clustermesh-apiserver without chart-generated certs, Hubble with Relay and UI always on (TLS from the consumer's Secrets `hubble-server-certs` and `hubble-relay-client-certs`, no chart-generated certs; metrics on 9965 with workload labels only; flows redact URL queries, user info, `Authorization` and `Cookie`), Prometheus metrics on for the agent, the operator and Envoy (ports 9962 to 9964, no ServiceMonitor), Gateway/Ingress, CiliumEnvoyConfig and L7 Service load balancing off (D1) |
+| `manifests/cilium/1.20.4.yaml`, `1.20.5.yaml` (default) | Cilium 1.20.4 and 1.20.5, one per shipped release, canonical profile (`pkgs/cilium/values.nix`, the single source of every static value): KPR, native routing, multi-pool IPAM, LB-IPAM only (no Node IPAM), the BGP v2 control plane, auto-direct-node-routes off, Cilium's datapath rules on (`install-iptables-rules`: iptables-nft, needed by KPR, BPF masquerade and the L7 proxy), source ranges on every Service front (`bpf.lbSourceRangeAllTypes`), netkit datapath (kernel >= 6.7), BPF host routing, BPF masquerade (BPF TPROXY off: it does not work with netkit, the L7 proxy uses iptables TPROXY), socket LB, bandwidth manager with BBR (kernel >= 5.18), the BPF ip-masq-agent (ConfigMap `kube-system/ip-masq-agent`, rendered by the consumer), ClusterIPs answer routed outside senders (`bpf.lbExternalClusterIP`), policy files from the node directory `/var/lib/clan-cnp` (`static-cnp-path`; read-only host path of type `Directory`, so an agent does not start on a node without it), Maglev, the CT clock from jiffies (`bpfClockProbe`), per-CPU CT and NAT pools with maps sized from 1 % of memory (`bpf.distributedLRU`, `bpf.mapDynamicSizeRatio`), no XDP acceleration (`loadBalancer.acceleration` disabled), pmtu, dual-stack, the agent and Envoy roll one node at a time, CPU and memory requests for the agent (100m, 512Mi), the operator, the ClusterMesh apiserver, Relay and the UI, Envoy with requests, a memory limit and a 15 s drain, the DNS proxy on port 10094, clustermesh-apiserver without chart-generated certs, Hubble with Relay and UI always on (TLS from the consumer's Secrets `hubble-server-certs`, `hubble-relay-client-certs`, `hubble-relay-server-certs` and `hubble-ui-client-certs`, no chart-generated certs; Relay serves mutual TLS on 443, so a client needs a certificate of the Hubble CA; metrics on 9965 with workload labels only; flows redact URL queries, user info, `Authorization` and `Cookie`), Prometheus metrics on for the agent, the operator and Envoy (ports 9962 to 9964, no ServiceMonitor), Gateway/Ingress, CiliumEnvoyConfig and L7 Service load balancing off (D1) |
 
 Several Cilium releases ship side by side so a consumer can stage an
 upgrade, and test it, inside one evaluation (`pkgs/cilium/versions.nix`:
@@ -141,7 +146,9 @@ Test fixture (SPEC §6): `go-httpbin` (source-built v2.26.0) +
 ## Updating
 
 ```bash
-nix run .#update-rke2 -- 1.35   # bump one rke2 minor to its latest patch:
+nix run .#update-rke2 -- 1.35   # bump one rke2 minor to its latest patch
+                                # (k3s: copy pkgs/k3s/versions/<minor>/ from
+                                # nixpkgs master); rke2:
                                 # tag, commit, tarball hash, ldflags from the
                                 # tag's scripts/version.sh, vendor-hash dance,
                                 # verifying build — one atomic table rewrite

@@ -1,21 +1,16 @@
-{
-  inputs,
-  lib,
-  ...
-}: let
-  # k3s rides the pinned nixpkgs' builders (it ships exactly the latest
-  # patches for 1.35/1.36/1.37); rke2 uses the local tables in
-  # pkgs/rke2/versions/ because nixpkgs tops out at 1_36 and lags a patch
-  # behind on 1_35/1_36 (SPEC D34: latest patch per minor).
+{lib, ...}: let
+  # Both distros use local tables (pkgs/rke2/versions/, pkgs/k3s/versions/)
+  # on nixpkgs' builders: nixos-unstable lags the upstream patch releases
+  # (SPEC D34: latest patch per minor).
   rke2Tables = {
     "1.35" = import ../pkgs/rke2/versions/1_35.nix;
     "1.36" = import ../pkgs/rke2/versions/1_36.nix;
     "1.37" = import ../pkgs/rke2/versions/1_37.nix;
   };
   k3sTables = {
-    "1.35" = import (inputs.nixpkgs + "/pkgs/applications/networking/cluster/k3s/1_35/versions.nix");
-    "1.36" = import (inputs.nixpkgs + "/pkgs/applications/networking/cluster/k3s/1_36/versions.nix");
-    "1.37" = import (inputs.nixpkgs + "/pkgs/applications/networking/cluster/k3s/1_37/versions.nix");
+    "1.35" = import ../pkgs/k3s/versions/1_35/versions.nix;
+    "1.36" = import ../pkgs/k3s/versions/1_36/versions.nix;
+    "1.37" = import ../pkgs/k3s/versions/1_37/versions.nix;
   };
   # "1.37.1+rke2r1" -> "1.37.1"
   k8sOf = v: builtins.head (builtins.split ''\+'' v);
@@ -32,20 +27,19 @@
     })
     minors);
 
-  # SPEC D34 support-window gate: the Kubernetes minors each pinned
-  # component supports (from its upstream support matrix, recorded in the
-  # component's versions.nix). A packaged distro minor missing from a
-  # component's list is an accepted bleeding-edge risk → eval WARNING,
-  # never a failure.
+  # SPEC D34 support window: the Kubernetes minors each pinned component
+  # supports (from its upstream support matrix, recorded in the
+  # component's versions.nix). pkgs packages every distro minor; the
+  # consumer refuses one that a component does not list (clanServices
+  # does, at eval). `supportedMinors` is the packaged minors every
+  # component lists; `defaultMinor` is the newest of them.
   componentSupport = {
     cilium = (import ../pkgs/cilium/versions.nix).k8sMinors;
   };
-  supportWarnings = lib.flatten (lib.mapAttrsToList (
-      component: supported:
-        map (minor: "${component} does not list pinned k8s minor ${minor} in its support matrix (SPEC D34 accepted-risk gate)")
-        (builtins.filter (minor: !(builtins.elem minor supported)) minors)
-    )
-    componentSupport);
+  supportedMinors =
+    builtins.filter
+    (minor: lib.all (supported: builtins.elem minor supported) (builtins.attrValues componentSupport))
+    minors;
 in {
   # flake.lib is not merged by flake-parts unless an option is declared;
   # declare it once here so every module can contribute attributes.
@@ -65,16 +59,16 @@ in {
   };
 
   config.flake.lib.versions =
-    lib.warnIf (supportWarnings != [])
-    "pkgs: support-window warning — ${lib.concatStringsSep "; " supportWarnings}"
-    ({
-        # The last-3-minors matrix (SPEC D34). Per minor both distros must
-        # package the SAME Kubernetes release — enforced per minor by
-        # checks.k8s-version-parity-<minor>.
-        inherit matrix;
-        latestMinor = "1.37";
-      }
-      # Latest-minor aliases — the historical flat shape consumers already
-      # use.
-      // matrix."1.37");
+    {
+      # The last-3-minors matrix (SPEC D34). Per minor both distros must
+      # package the SAME Kubernetes release — enforced per minor by
+      # checks.k8s-version-parity-<minor>.
+      inherit matrix;
+      latestMinor = "1.37";
+      inherit componentSupport supportedMinors;
+      defaultMinor = lib.last supportedMinors;
+    }
+    # Latest-minor aliases — the historical flat shape consumers already
+    # use.
+    // matrix."1.37";
 }

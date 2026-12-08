@@ -358,8 +358,11 @@ in {
           as summary.txt. A build that succeeds without booting a VM (the result
           was already in the store) is reported as CACHED, never as a fresh pass.
           A run that skipped part of the test (VM_PHASES is set, or the log has
-          a "PHASE SKIPPED (" line) is PARTIAL, never a pass: a single test
-          exits 0, --all exits 1, and --resume runs it again.
+          a "PHASE SKIPPED (" line) is PARTIAL, never a pass: --resume runs it
+          again. Exit status: 0 a pass of this run; 1 a failure; 2 a usage
+          error; 3 PARTIAL (one test); 4 CACHED, nothing booted (one test,
+          or --all when every result is CACHED). --all exits 1 on any FAIL
+          or PARTIAL.
           Logs and driver output: .vm-tests/<name>/ in the repo root.
           VM tests never run in GitHub Actions or nix flake check.
           EOF
@@ -584,6 +587,15 @@ in {
             status=0
             run_build "$target" "$quiet" || status=$?
             report "$target"
+            # A run that proved less than the whole test is not a pass of
+            # it: PARTIAL exits 3, CACHED (nothing booted) exits 4.
+            if [ "$status" = 0 ]; then
+              read -r result _ < "$root/.vm-tests/$target/result.txt"
+              case "$result" in
+                partial) status=3 ;;
+                cached) status=4 ;;
+              esac
+            fi
             exit "$status"
           fi
 
@@ -727,9 +739,19 @@ in {
               report "$t"
             fi
           done
+          booted=0
           for r in "''${results[@]}"; do
-            case "$r" in FAIL* | PARTIAL*) status=1 ;; esac
+            case "$r" in
+              FAIL* | PARTIAL*) status=1 ;;
+              CACHED*) ;;
+              *) booted=1 ;;
+            esac
           done
+          # Every result CACHED: nothing booted, so this was no run.
+          if [ "$status" = 0 ] && [ "$booted" = 0 ]; then
+            echo "vm-test: every result is CACHED, nothing booted (--rebuild boots them again)" >&2
+            status=4
+          fi
 
           echo "vm-test: results (logs and summaries in $root/.vm-tests/<name>/)" >&2
           printf '  %s\n' "''${results[@]}" | sort >&2

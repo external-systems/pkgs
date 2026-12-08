@@ -2,14 +2,14 @@ final: prev: let
   ifstateSrc = final.fetchFromCodeberg {
     owner = "routerkit";
     repo = "ifstate";
-    tag = "2.5.1";
-    hash = "sha256-wRIFQQYSCsEmK7epFponyVEh9BrkjJWW8t34tDz7Ofg=";
+    tag = "2.5.4";
+    hash = "sha256-vE/Ic3KwjnMzvnweyXwPcU4tHQ6BuXjQkAwFzZCyTKs=";
   };
 in {
   # IfState 2.5 moved to the src/ Python layout and uv_build. The pure
   # pyroute2 variant avoids the optional Rust accelerator.
   ifstate = prev.ifstate.overridePythonAttrs (old: {
-    version = "2.5.1";
+    version = "2.5.4";
     src = ifstateSrc;
     build-system = [final.python3Packages.uv-build];
     postPatch = ''
@@ -33,22 +33,25 @@ in {
   # Upstream fixed it in 10.5.0, with four CVEs (CVE-2026-56113,
   # -56114, -56116, -56117).
   #
-  # `dhcpcd_latest` is the unpatched upstream 10.5.2 on the nixpkgs
+  # `dhcpcd_latest` is the unpatched upstream 10.5.3 on the nixpkgs
   # build recipe. clanServices netif runs it: netif starts dhcpcd from
   # an IfState hook, not from the NixOS `dhcpcd.service`. `patches` is
   # emptied on purpose: a fix nixpkgs backports to its older version
-  # would not apply to this source.
+  # would not apply to this source. 10.5.3 hardens the parsing of
+  # packets from the link (BOOTP size, IP/UDP of raw messages, replay
+  # counters) and ignores route messages of foreign tables, which FRR
+  # and Cilium churn on these hosts.
   dhcpcd_latest =
-    if final.lib.versionOlder prev.dhcpcd.version "10.5.2"
+    if final.lib.versionOlder prev.dhcpcd.version "10.5.3"
     then
       prev.dhcpcd.overrideAttrs (_: {
-        version = "10.5.2";
+        version = "10.5.3";
         patches = [];
         src = final.fetchFromGitHub {
           owner = "NetworkConfiguration";
           repo = "dhcpcd";
-          tag = "v10.5.2";
-          hash = "sha256-lrV6SaB/HmTptZigZ1Lf28eUPz0igxyT6omZwXDSuGM=";
+          tag = "v10.5.3";
+          hash = "sha256-kS2EmrIk47w+ZoXjPcAKaXF5otnKlrSa71wPYI3tAtk=";
         };
       })
     else prev.dhcpcd;

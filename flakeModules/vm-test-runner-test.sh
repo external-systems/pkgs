@@ -118,11 +118,15 @@ expect "preparation failing twice: FAIL (preparation)" eval 'has "FAIL +small \(
 
 reset cached pass
 run --all
-expect "booted nothing: CACHED" eval 'has "CACHED +big" && [ $status = 0 ]'
+expect "one CACHED among passes: CACHED, exit 0" eval 'has "CACHED +big" && [ $status = 0 ]'
+
+reset cached cached
+run --all
+expect "every result CACHED: exit 4" eval 'has "nothing booted" && [ $status = 4 ]'
 
 reset cached
 run big
-expect "single test CACHED, not passed" eval 'has "passed earlier \(CACHED" && grep -F CACHED .vm-tests/big/summary.txt > /dev/null'
+expect "single test CACHED, not passed: exit 4" eval 'has "passed earlier \(CACHED" && grep -F CACHED .vm-tests/big/summary.txt > /dev/null && [ $status = 4 ]'
 run --summary big
 expect "--summary reprints it" has "CACHED"
 
@@ -146,12 +150,12 @@ expect "--resume needs --all" eval '[ $status = 2 ]'
 
 reset partial
 run big
-expect "skipped phases: PARTIAL, not passed" eval 'has "big PARTIAL" && ! has "big passed" && grep -E "^partial " .vm-tests/big/result.txt > /dev/null && [ $status = 0 ]'
+expect "skipped phases: PARTIAL, not passed" eval 'has "big PARTIAL" && ! has "big passed" && grep -E "^partial " .vm-tests/big/result.txt > /dev/null && [ $status = 3 ]'
 expect "PARTIAL lists the skipped phase in the summary" eval 'grep -F "PHASE SKIPPED (VM_PHASES): phase one" .vm-tests/big/summary.txt > /dev/null && grep -F "PARTIAL: 1 phase" .vm-tests/big/summary.txt > /dev/null'
 
 reset pass
 VM_PHASES=one run big --rebuild
-expect "VM_PHASES set under --rebuild: PARTIAL without a marker line" eval 'has "big PARTIAL" && [ $status = 0 ]'
+expect "VM_PHASES set under --rebuild: PARTIAL without a marker line" eval 'has "big PARTIAL" && [ $status = 3 ]'
 VM_PHASES=one run big
 expect "VM_PHASES without --rebuild never reaches the test: passed" has "big passed"
 
