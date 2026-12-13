@@ -104,6 +104,17 @@
         nixpkgs.follows = "nixpkgs";
       };
     };
+    # ------ OpenTofu: terranix (flakeModules.terranix) ------ #
+    # One org pin. Repos with infra/<stack>/ declare no terranix input.
+    # Lazy: a repo without infra/ never fetches it.
+    terranix = {
+      url = "github:terranix/terranix";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        flake-parts.follows = "flake-parts";
+        import-tree.follows = "import-tree";
+      };
+    };
     pyproject-build-systems = {
       url = "github:pyproject-nix/build-system-pkgs";
       inputs = {

@@ -1,6 +1,7 @@
 # The org dev base: treefmt, docs and slides (flakeModules.docs), NixOS
 # VM tests and the vm-test runner (flakeModules.vmTests), Python repos on
-# uv2nix (flakeModules.python, on when pyproject.toml + uv.lock exist), the lock-sync
+# uv2nix (flakeModules.python, on when pyproject.toml + uv.lock exist),
+# OpenTofu stacks (flakeModules.terranix, on when infra/<stack>/ exists), the lock-sync
 # check and app, and the docs build as checks. A repo imports
 # inputs.org-pkgs.flakeModules.default in its flake.nix; no dev/flake.nix.
 #
@@ -100,6 +101,7 @@ in {
     (import ./docs.nix {inherit orgInputs;})
     (import ./vm-tests.nix {inherit orgInputs;})
     (import ./python.nix {inherit orgInputs;})
+    (import ./terranix.nix {inherit orgInputs;})
     (import ./eval-warnings.nix {inherit orgInputs;})
   ];
 

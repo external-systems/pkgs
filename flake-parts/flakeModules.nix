@@ -25,7 +25,11 @@ in {
       # checks (pytest, ty, uv-lock, version), ruff in treefmt and a
       # vm-test, versioned <major>.<minor>.<commit count>.
       python = bind ../flakeModules/python.nix;
-      # treefmt + docs + vmTests + python + checks.lock-sync + apps.sync-locks +
+      # terranix + OpenTofu for repos with infra/<stack>/default.nix:
+      # tofu-<stack> wrappers (credentials through varlock), offline
+      # validate checks, state backend + encryption, bootstrap-state.
+      terranix = bind ../flakeModules/terranix.nix;
+      # treefmt + docs + vmTests + python + terranix + checks.lock-sync + apps.sync-locks +
       # docs as checks: the one import every repo's flake.nix needs
       # (inputs.org-pkgs.flakeModules.default).
       default = bind ../flakeModules/dev.nix;
