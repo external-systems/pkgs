@@ -10,9 +10,10 @@
 #   teardown-check               the state is empty and the stack's
 #                                teardownChecks print nothing
 #   facts                        the `facts` output to $TERRANIX_FACTS
+#   cli <name> <args>            a provider CLI of the stack's modules
 #   tofu <args>                  any tofu command
 #
-# From the flake: STACK, TEST, HAS_FACTS, TEARDOWN_CHECKS. From
+# From the flake: STACK, TEST, HAS_FACTS, TEARDOWN_CHECKS, CLI. From
 # tofu-<stack>: TERRANIX_ROOT, TERRANIX_FACTS, TF_VAR_test_branch.
 branch="${TF_VAR_test_branch:-}"
 
@@ -141,6 +142,10 @@ case "$1" in
   tofu)
     shift
     exec tofu "$@"
+    ;;
+  cli)
+    shift
+    exec "$CLI" "$@"
     ;;
   *)
     echo "tofu-run: unknown verb '$1'" >&2

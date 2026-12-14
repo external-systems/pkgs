@@ -52,6 +52,71 @@
           inherit provider;
         }
         false {}).configuration.drvPath;
+    # The fleet path: schema (with a repo field), join, provider modules.
+    fixtureFleet = ../flakeModules/terranix/fixture-fleet;
+    tl = inputs.self.lib.terranix;
+    fleet =
+      (lib.evalModules {
+        modules = [
+          tl.fleetSchema
+          {
+            # How a repo adds a field and turns it into a label.
+            options.machines = lib.mkOption {
+              type = lib.types.attrsOf (lib.types.submodule ({config, ...}: {
+                options.role = lib.mkOption {type = lib.types.str;};
+                config.labels.role = config.role;
+              }));
+            };
+          }
+          (import "${fixtureFleet}/fleet.nix")
+        ];
+      })
+      .config;
+    join = tl.mkJoin {
+      inherit lib fleet;
+      root = "${fixtureFleet}/infra";
+    };
+    fleetStack = tl.mkStack {
+      inherit pkgs;
+      name = "fleet-test";
+      module = "${fixtureFleet}/infra/fleet-test";
+      state = {
+        backend = null;
+        bucket = null;
+        region = null;
+        prefix = null;
+        endpoint = null;
+        encryption = true;
+      };
+      envSchemaDir = "infra";
+      extraArgs = {
+        inherit fleet;
+        infra = join;
+      };
+    };
+    # DNS without a zone fails with the module's own message.
+    noZone =
+      builtins.tryEval
+      (tl.mkStack {
+        inherit pkgs;
+        name = "no-zone";
+        module = {infra.dns.cloudflare.enable = true;};
+        state = {
+          backend = null;
+          bucket = null;
+          region = null;
+          prefix = null;
+          endpoint = null;
+          encryption = true;
+        };
+        envSchemaDir = "infra";
+        extraArgs = {
+          fleet = fleet // {dns = fleet.dns // {zone = null;};};
+          infra = join;
+        };
+      })
+      .configuration
+      .drvPath;
     awsKeyless = builtins.tryEval (awsStack {aws.region = "eu-central-1";});
     awsKeyed = builtins.tryEval (awsStack {
       aws = {
@@ -92,6 +157,29 @@
       grep -qx 'clean: none' out
       grep -qx 'leftover: left' err
       grep -qx '  a-server' err
+      # Fleet: the join, the hcloud and Cloudflare modules, their checks.
+      test ${toString (builtins.length join.errors)} = 0
+      test ${lib.escapeShellArg (toString join.missing)} = "machines.fx-w0"
+      f=${fleetStack.configuration}
+      jq -e '.resource.hcloud_server["fx-m0"].labels == {clan: "fixture", stack: "fleet-test", role: "server"}' $f
+      jq -e '.resource.hcloud_server["fx-w0"].public_net.ipv4_enabled == false' $f
+      jq -e '[.resource.hcloud_firewall.nodes.rule[].description] == ["ICMP and ICMPv6 (NDP, PMTU)", "SSH from the admins", "WireGuard", "public TCP"]' $f
+      jq -e '.resource.hcloud_firewall["fx-m0"].rule[0].port == "3478"' $f
+      jq -e '.resource.hcloud_firewall | has("fx-w0") | not' $f
+      jq -e '.resource.cloudflare_dns_record | keys == ["fx-m0-a", "fx-m0-aaaa", "fx-w0-aaaa", "www-a", "www-aaaa"]' $f
+      jq -e '.resource.cloudflare_dns_record["www-a"].name == "www.infra.example.org"' $f
+      jq -e '.resource.hcloud_floating_ip.edge.type == "ipv6"' $f
+      jq -e '.output.facts.value.machines["fx-w0"] | has("ipv4") | not' $f
+      jq -e '.output.facts.value.entries.edge.prefix == "''${hcloud_floating_ip.edge.ip_network}"' $f
+      jq -e 'has("infra") | not' $f
+      ls ${fleetStack.validate} >/dev/null
+      grep -q 'hcloud server list -o noheader -l stack=fleet-test' ${fleetStack.teardownChecks}
+      grep -q 'grep -F .\{0,1\}.infra.example.org' ${fleetStack.teardownChecks}
+      test ${toString (builtins.length (fleetStack.providers pkgs.terraform-providers))} = 2
+      test -x ${fleetStack.wrapper}/bin/tofu-fleet-test
+      grep -q "hcloud) exec /nix/store/.*-hcloud-.*/bin/hcloud \"\$@\"" ${fleetStack.cli}
+      grep -q "flarectl) exec /nix/store/.*/bin/env CF_API_TOKEN=" ${fleetStack.cli}
+      test ${lib.boolToString noZone.success} = false
       test ${lib.boolToString awsKeyless.success} = false
       test ${lib.boolToString awsKeyed.success} = true
       touch $out

@@ -10,6 +10,7 @@
 #   tofu-<stack> --down            test stacks: destroy in one step, then the teardown check
 #   tofu-<stack> --teardown-check  the state is empty and the stack's teardownChecks find nothing
 #   tofu-<stack> --facts           write infra/<stack>/facts.json from the `facts` output
+#   tofu-<stack> --cli <name> ...  a provider CLI of the stack (hcloud, flarectl, ...)
 #   tofu-<stack> <tofu args>       any other tofu command
 #
 # From the flake: STACK, CONFIG (the config.tf.json store path), TEST,
@@ -130,6 +131,10 @@ case "${1:-}" in
     ;;
   --teardown-check)
     run teardown-check
+    ;;
+  --cli)
+    shift
+    run cli "$@"
     ;;
   --facts)
     run facts

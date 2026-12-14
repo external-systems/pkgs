@@ -11,13 +11,22 @@
 #                                 repo's own key (infra.state.backend = "s3")
 #   legacyPackages.infra.<stack>  configuration, tofu and providers, for
 #                                 inspection (nix build .#infra.<stack>.configuration)
+# With an `infra.fleet` (meta.name set) also
+#   infra.join (read-only)        the join of the fleet and every
+#                                 infra/<stack>/facts.json (./terranix/join.nix);
+#                                 a repo publishes it, e.g.
+#                                 `flake.lib.infra = config.infra.join;`
+#   checks.fleet                  fails on any mismatch between them
 # The verbs and the apply gates live in the tofu-<stack> wrapper
 # (./terranix/tofu-stack.sh); the shell scripts (plan, destroy, apply,
 # up, down, teardown-check, facts, tofu, env-check, state-check) are the
 # devenv module org-pkgs/devenv/terranix.
 #
 # A stack is a terranix module. It gets the module args `stack` (its
-# name) and `infra.extraArgs`/its own `extraArgs`, plus the state module
+# name), `fleet` and `infra` (the fleet and the join, null without a
+# fleet) and `infra.extraArgs`/its own `extraArgs`, the org provider
+# modules (./terranix/providers: infra.hcloud, infra.dns.cloudflare, off
+# until enabled), plus the state module
 # (backend + encryption, ./terranix/state.nix) and the opt-in `infra.facts`
 # output (./terranix/facts.nix). Providers come from its own
 # terraform.required_providers. Credentials: infra/.env.schema, or
@@ -40,6 +49,11 @@
     then lib.attrNames (lib.filterAttrs (name: type: type == "directory" && builtins.pathExists "${root}/${name}/default.nix") (builtins.readDir root))
     else [];
   mkStack = import ./terranix/stack.nix {inherit (orgInputs) terranix;};
+  hasFleet = cfg.fleet.meta.name != null;
+  join = import ./terranix/join.nix {
+    inherit lib root;
+    inherit (cfg) fleet;
+  };
   # Every stack reads the state settings through here.
   state =
     lib.throwIf (cfg.state.backend == "s3" && (cfg.state.bucket == null || cfg.state.region == null || cfg.state.prefix == null))
@@ -113,7 +127,27 @@ in {
     extraArgs = mkOption {
       type = types.attrsOf types.raw;
       default = {};
-      description = "Module args every stack gets (a repo's own data, e.g. its fleet).";
+      description = "Module args every stack gets (a repo's own data).";
+    };
+
+    join = mkOption {
+      type = types.raw;
+      readOnly = true;
+      default = join;
+      defaultText = lib.literalMD "the join of `infra.fleet` and every `infra/<stack>/facts.json`";
+      description = "fleet, facts, machines, entries, missing, errors, ofStack (./terranix/join.nix). Also the module arg `infra` of every stack.";
+    };
+
+    fleet = mkOption {
+      type = types.submodule ./terranix/fleet-schema.nix;
+      default = {};
+      description = ''
+        The intent: machines and entry addresses, the stacks that create
+        them, public names. The provider modules create what is here;
+        `infra.join` joins it with the facts; `checks.fleet` checks
+        both. A repo adds fields of its own by declaring them again
+        (./terranix/fleet-schema.nix shows how).
+      '';
     };
 
     state = {
@@ -164,7 +198,13 @@ in {
           inherit (s) test;
           teardownChecks = s.teardownChecks pkgs;
           module = "${root}/${name}";
-          extraArgs = cfg.extraArgs // s.extraArgs;
+          extraArgs =
+            lib.optionalAttrs hasFleet {
+              inherit (cfg) fleet;
+              infra = join;
+            }
+            // cfg.extraArgs
+            // s.extraArgs;
           envSchemaDir =
             if builtins.pathExists "${root}/${name}/.env.schema"
             then "infra/${name}"
@@ -190,7 +230,28 @@ in {
         };
 
       checks =
-        lib.mapAttrs' (name: s: lib.nameValuePair "tofu-validate-${name}" s.validate) stacks
+        lib.optionalAttrs hasFleet {
+          # The fleet and every facts.json against their schemas and each
+          # other. Machines without facts are fine until their stack's
+          # first apply.
+          fleet = let
+            report = lib.concatMapStrings (e: "  ${e}\n") join.errors;
+          in
+            pkgs.runCommand "fleet" {} (
+              # deepSeq: every field against its schema, not only the
+              # ones `errors` reads.
+              if builtins.deepSeq [join.fleet join.facts] join.errors == []
+              then ''
+                echo ${lib.escapeShellArg "fleet ok; without facts yet: ${lib.concatStringsSep ", " join.missing}"}
+                touch "$out"
+              ''
+              else ''
+                printf '%s' ${lib.escapeShellArg report} >&2
+                exit 1
+              ''
+            );
+        }
+        // lib.mapAttrs' (name: s: lib.nameValuePair "tofu-validate-${name}" s.validate) stacks
         // lib.mapAttrs' (name: s: lib.nameValuePair "tofu-test-stack-${name}" s.noPreventDestroy)
         (lib.filterAttrs (name: _: cfg.stacks.${name}.test) stacks);
 

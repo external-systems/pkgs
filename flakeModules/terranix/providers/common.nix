@@ -1,0 +1,56 @@
+# What the provider modules share inside a stack (terranix options, not
+# part of the generated config):
+#   infra.addresses       per machine, the tofu expressions of its
+#                         addresses, set by the module that creates it;
+#                         the DNS module reads them
+#   infra.teardownChecks  named read-only commands that print nothing
+#                         once the stack is destroyed; `down` and
+#                         `teardown-check` run them inside the stack's
+#                         own varlock run (stack.nix)
+#   infra.cli             provider CLIs `cli <stack> <name>` runs with
+#                         the stack's credentials (stack.nix)
+# teardownChecks and cli reach stack.nix through terranix's `_meta`
+# (never rendered to the JSON).
+{
+  config,
+  lib,
+  ...
+}: let
+  inherit (lib) mkOption types;
+in {
+  options.infra = {
+    addresses = mkOption {
+      type = types.attrsOf (types.submodule {
+        options = {
+          ipv4 = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            description = "The tofu expression of the machine's public IPv4, null without one.";
+          };
+          ipv6 = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            description = "The tofu expression of the machine's own IPv6.";
+          };
+        };
+      });
+      default = {};
+      internal = true;
+      description = "Per machine of this stack: its address expressions, for the DNS module.";
+    };
+
+    teardownChecks = mkOption {
+      type = types.attrsOf types.str;
+      default = {};
+      description = "Named read-only shell commands that must print nothing after a destroy; run in the repo root with the stack's credentials.";
+    };
+
+    cli = mkOption {
+      type = types.attrsOf types.str;
+      default = {};
+      description = "Provider CLIs by name: a shell command prefix, run as `<prefix> \"$@\"` with the stack's credentials (`cli <stack> <name> <args>`).";
+    };
+  };
+
+  config._meta.infra = {inherit (config.infra) teardownChecks cli;};
+}
