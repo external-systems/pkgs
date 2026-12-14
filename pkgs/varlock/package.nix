@@ -13,11 +13,11 @@
 }:
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "varlock";
-  version = "1.24.0";
+  version = "1.26.0";
 
   src = fetchurl {
     url = "https://registry.npmjs.org/varlock/-/varlock-${finalAttrs.version}.tgz";
-    hash = "sha256-yQ1zdlvLgebSRrJt3IjU0V96N9soeoPrSTsC4jk6Cdo=";
+    hash = "sha256-wv8vavOK0o3BB05Mx7zkPPPHo6kMnkxBSQcXmmcjuoM=";
   };
 
   nativeBuildInputs = [makeWrapper];
