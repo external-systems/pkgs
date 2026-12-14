@@ -53,7 +53,7 @@
     sed 's/\x1b\[[0-9;]*m//g' "$out" |
       sed -nE 's/^ *# ([a-z0-9_]+)\.[^ ]+ (will be|must be) (created|destroyed|updated in-place|replaced|read during apply).*/\3 \1/p' |
       sort | uniq -c | sed 's/^/  /'
-    grep -E '^(Plan:|No changes)' "$out" | sed 's/\x1b\[[0-9;]*m//g' || true
+    sed 's/\x1b\[[0-9;]*m//g' "$out" | grep -E '^(Plan:|No changes)' | sed 's/^/  /' || true
   '';
 
   plan = mode: ''
