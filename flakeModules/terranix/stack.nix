@@ -11,8 +11,12 @@
 #                  `varlock run` per verb (credentials from 1Password,
 #                  one approval, redacted from the output) of the runner
 #                  (./tofu-run.sh): --plan, --destroy, --apply, --up,
-#                  --down, --facts, or any tofu command. Also
+#                  --down, --teardown-check, --facts, or any tofu
+#                  command. Also
 #                  share/terranix/settings.json, what the shell reads
+#   teardownChecks the stack's leftover checks as one script (exit 1
+#                  on a leftover); the runner calls it after `down`
+#                  and in `teardown-check`, inside the same approval
 #   validate       offline `tofu validate` (a check)
 #   noPreventDestroy  check: no resource has lifecycle.prevent_destroy
 #                  (flakeModules.terranix runs it on test stacks)
@@ -28,6 +32,10 @@
   envSchemaDir,
   # A test stack (infra.stacks.<name>.test): up/down, the branch lock.
   test ? false,
+  # Named shell commands that must print nothing after a destroy (what
+  # they print is a leftover). They run in the repo root inside the
+  # stack's `varlock run`, so provider tokens are set: no extra approval.
+  teardownChecks ? {},
   extraArgs ? {},
   extraModules ? [],
   # null: infer from required_providers. Else p: [ p.<ns>_<name> ... ].
@@ -93,18 +101,38 @@
   hasFacts = evaluated.config.output ? facts;
   settings = {inherit test hasFacts;};
 
+  # writeShellScript, not writeShellApplication: the commands are the
+  # repo's, so shellcheck on them would fail the stack for style.
+  checksScript = pkgs.writeShellScript "tofu-${name}-teardown-checks" ''
+    left=0
+    ${lib.concatStrings (lib.mapAttrsToList (check: cmd: ''
+        found="$( (${cmd}) 2>&1 | ${pkgs.gnugrep}/bin/grep -v '^\s*$' || true)"
+        if [ -n "$found" ]; then
+          echo ${lib.escapeShellArg "${check}: left"} >&2
+          while IFS= read -r line; do echo "  $line"; done <<<"$found" >&2
+          left=1
+        else
+          echo ${lib.escapeShellArg "${check}: none"}
+        fi
+      '')
+      teardownChecks)}
+    exit "$left"
+  '';
+
   runner = pkgs.writeShellApplication {
     name = "tofu-${name}-run";
-    runtimeInputs = [tofu pkgs.jq pkgs.coreutils];
+    runtimeInputs = [tofu pkgs.jq pkgs.coreutils pkgs.gnugrep];
     runtimeEnv = {
       STACK = name;
       TEST = lib.boolToString test;
       HAS_FACTS = lib.boolToString hasFacts;
+      TEARDOWN_CHECKS = "${checksScript}";
     };
     text = builtins.readFile ./tofu-run.sh;
   };
 in {
   inherit configuration tofu settings;
+  teardownChecks = checksScript;
   providers =
     if providers == null
     then inferred

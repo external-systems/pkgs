@@ -122,26 +122,29 @@ imports:
 | `destroy <stack>` | the same for a destroy of the whole stack |
 | `apply <stack>` | applies exactly the saved plan, then `facts` (after a destroy: removes `facts.json`). Refuses on `main`, with uncommitted `.nix`/`infra/` changes, without a saved plan, with a plan of another config (the generated `config.tf.json`, so a docs commit needs no new plan), or one older than `org.terranix.planMaxAge` (30 min) |
 | `up <stack>` | test stacks: plan and apply in one step, then `facts`. Refuses on `main` and with uncommitted changes |
-| `down <stack>` | test stacks: destroy in one step, prove the state empty, then the repo's `teardownChecks`. Allowed on any branch |
-| `teardown-check <stack>` | after a destroy: the state is empty and every `org.terranix.teardownChecks.<stack>` command prints nothing |
+| `down <stack>` | test stacks: destroy in one step, then `teardown-check`, all in one approval. Allowed on any branch |
+| `teardown-check <stack>` | after a destroy: the state is empty and every `infra.stacks.<stack>.teardownChecks` command prints nothing |
 | `facts <stack>` | writes and stages `infra/<stack>/facts.json` |
 | `tofu <stack> <args>` | any other tofu command |
 | `env-check [stack]` | resolves the `.env.schema`, values masked |
 | `state-check` | proves the state bucket works with the repo's key: versioning on, the prefix lists, a second create-only write is refused. Changes nothing lasting. Once per new repo and after a policy change |
 
 Each script is one `varlock run`, so one 1Password approval. A test
-cycle is `up`, the tests, `down`: three approvals with the repo's
-provider check (was about nine). `plan`/`destroy` and `apply` stay
-for production stacks, so a person reads the plan before it applies.
-varlock is a Nix package of org-pkgs (`pkgs.varlock`, also
-`org.terranix.varlock` in the shell), one version for the wrappers and
-the shell, no download per run. Provider leftovers are repo knowledge, so the repo
-lists them in `devenv.nix`:
+cycle is `up`, the tests, `down`: two approvals (was about nine).
+`plan`/`destroy` and `apply` stay for production stacks, so a person
+reads the plan before it applies. varlock is a Nix package of org-pkgs
+(`pkgs.varlock`, also `org.terranix.varlock` in the shell), one version
+for the wrappers and the shell, no download per run.
+
+Provider leftovers are repo knowledge, so the repo lists them per stack
+in the flake. They run in the repo root inside the stack's own
+`varlock run`, with its provider tokens set, so the check costs no
+approval of its own. Read-only commands only:
 
 ```nix
-org.terranix.teardownChecks.clan-test = {
-  servers = "hcloud server list -o noheader -l stack=clan-test";
-  dns = "flarectl dns list --zone example.org | grep -F .infra.example.org || true";
+infra.stacks.clan-test.teardownChecks = pkgs: {
+  servers = "${pkgs.hcloud}/bin/hcloud server list -o noheader -l stack=clan-test";
+  dns = "CF_API_TOKEN=$CLOUDFLARE_API_TOKEN ${pkgs.flarectl}/bin/flarectl dns list --zone example.org | grep -F .infra.example.org || true";
 };
 ```
 

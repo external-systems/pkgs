@@ -24,9 +24,9 @@
       revCount = 7;
     };
     # flakeModules.terranix's builder on a one-resource fixture stack.
-    mkFixture = name: module: test:
+    mkFixture = name: module: test: teardownChecks:
       inputs.self.lib.terranix.mkStack {
-        inherit pkgs name module test;
+        inherit pkgs name module test teardownChecks;
         state = {
           backend = "s3";
           bucket = "fixture-tfstate";
@@ -37,9 +37,13 @@
         };
         envSchemaDir = "infra";
       };
-    stack = mkFixture "fixture" ../flakeModules/terranix/fixture false;
-    # The same module as a test stack: the branch lock and up/down.
-    testStack = mkFixture "fixture-test" ../flakeModules/terranix/fixture true;
+    stack = mkFixture "fixture" ../flakeModules/terranix/fixture false {};
+    # The same module as a test stack: the branch lock, up/down, and
+    # teardown checks (one finds nothing, one finds a leftover).
+    testStack = mkFixture "fixture-test" ../flakeModules/terranix/fixture true {
+      clean = "true";
+      leftover = "echo a-server";
+    };
     # The AWS provider must not fall back to the state backend's
     # AWS_ACCESS_KEY_ID: a stack that leaves it keyless fails to evaluate.
     awsStack = provider:
@@ -47,7 +51,7 @@
           terraform.required_providers.aws.source = "hashicorp/aws";
           inherit provider;
         }
-        false).configuration.drvPath;
+        false {}).configuration.drvPath;
     awsKeyless = builtins.tryEval (awsStack {aws.region = "eu-central-1";});
     awsKeyed = builtins.tryEval (awsStack {
       aws = {
@@ -82,6 +86,12 @@
       jq -e '.resource.terraform_data.test_branch.input == "''${var.test_branch}"' $t
       jq -e '.variable.test_branch.default == ""' $t
       ls ${testStack.validate} >/dev/null
+      # Teardown checks: silent is clean, any output is a leftover.
+      ${stack.teardownChecks}
+      if ${testStack.teardownChecks} >out 2>err; then exit 1; fi
+      grep -qx 'clean: none' out
+      grep -qx 'leftover: left' err
+      grep -qx '  a-server' err
       test ${lib.boolToString awsKeyless.success} = false
       test ${lib.boolToString awsKeyed.success} = true
       touch $out
