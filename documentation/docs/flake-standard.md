@@ -37,11 +37,11 @@ nix flake init -t github:external-systems/pkgs
 | `flakeModules.docs` | MkDocs site + reveal.js deck: `packages.documentation`, `packages.slides`, `apps.watch-documentation`, `apps.serve-slides`. See [Docs and slides](docs-and-slides.md) |
 | `flakeModules.vmTests` | NixOS VM tests from `vm-tests/*.nix`: `legacyPackages.vmTests`, `apps.vm-test`, eval-only checks. See [VM tests](vm-tests.md) |
 | `flakeModules.python` | uv2nix for repos with `pyproject.toml` + `uv.lock`: packages versioned `<major>.<minor>.<commits>`, apps, checks (pytest, ty, uv-lock, version), ruff in treefmt, the `python-cli` VM test. See [Python](python.md) |
-| `flakeModules.terranix` | OpenTofu stacks from `infra/<stack>/default.nix`: `tofu-<stack>` wrappers through varlock, offline validate checks, state backend and encryption, `bootstrap-state`. See [Terranix](terranix.md) |
+| `flakeModules.terranix` | OpenTofu stacks from `infra/<stack>/default.nix`: `tofu-<stack>` wrappers through varlock, offline validate checks, state backend and encryption, `state-check`. See [Terranix](terranix.md) |
 | `flakeModules.default` | treefmt, docs, vmTests, python, terranix, `checks.lock-sync`, `checks.git-hooks`, `apps.sync-locks`, `apps.flake-check` (the evaluation-warning gate, below), and the docs and slides builds as checks |
 | `devenv/` (imported by `devenv.yaml`) | the org shell: `fmt`, `check`, `sync-locks`, `docs`, `slides`, `vm-test`, `worktree` scripts, the `fmt` git hook (below), `devenv up` docs + slides processes, `devenv test` gates |
 | `devenv/python/` (`org-pkgs/devenv/python`) | Python repos: the editable uv2nix venv, `uv`, `ruff`, `ty`, the uv settings. See [Python](python.md) |
-| `devenv/terranix/` (`org-pkgs/devenv/terranix`) | Repos with stacks: `plan`, `apply` (gated), `facts`, `tofu`, `env-check`, `bootstrap-state`. See [Terranix](terranix.md) |
+| `devenv/terranix/` (`org-pkgs/devenv/terranix`) | Repos with stacks: `plan`, `apply` (gated), `facts`, `tofu`, `env-check`, `state-check`. See [Terranix](terranix.md) |
 | `templates.default` | the whole layout for a new repo |
 
 The flake modules are bound to pkgs' own `treefmt-nix` and `reveal-js`

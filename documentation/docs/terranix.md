@@ -17,8 +17,10 @@ infra/
 .tofu/<stack>/               gitignored workdir: config link, encrypted saved plan
 ```
 
-One stack is one OpenTofu state. Split stacks by provider and
-environment (`hcloud-test`, `hrobot-prod`), never by file count.
+One stack is one OpenTofu state, named `<purpose>-<env>` (`clan-test`,
+`clan-prod`). A stack holds every provider its purpose needs (servers
+and their DNS names together), so it is never named after one provider.
+Split by purpose, environment and blast radius, never by file count.
 
 ## The flake side
 
@@ -27,7 +29,7 @@ environment (`hcloud-test`, `hrobot-prod`), never by file count.
 | `packages.tofu-<stack>` | `tofu` for the stack: links the config into `.tofu/<stack>`, runs inside `varlock run` (credentials from 1Password for that command, redacted) |
 | `checks.tofu-validate-<stack>` | offline `tofu validate` against the Nix-built providers |
 | `checks.tofu-test-stack-<stack>` | a test stack (`infra.stacks.<stack>.test = true`) has no `prevent_destroy` |
-| `packages.bootstrap-state` | `hetzner-s3` backend: makes the bucket, proves the lock |
+| `packages.state-check` | `s3` backend: proves versioning, the repo's prefix and the lock, with the repo's own key |
 | `legacyPackages.infra.<stack>` | `configuration`, `tofu`, `providers`, `settings` (what the shell reads), for inspection: `nix build .#infra.<stack>.configuration` |
 
 A stack module gets:
@@ -51,26 +53,50 @@ Settings, in any module under `flake-parts/`:
 _: {
   infra = {
     state = {
-      backend = "hetzner-s3";   # null: local state (experiments only)
-      bucket = "my-repo-tfstate";
-      location = "hel1";
+      backend = "s3";           # null: local state (experiments only)
+      bucket = "external-systems-infra-tfstate";
+      region = "eu-central-1";
+      prefix = "my-repo";       # by convention the repo name
     };
     extraArgs.fleet = import ../fleet.nix;   # optional
   };
 }
 ```
 
-`hetzner-s3`: Hetzner Object Storage, key `<stack>/terraform.tfstate`,
-OpenTofu's S3 lock file (`use_lockfile`). Hetzner refuses conditional
-writes on versioned buckets, so the bucket stays unversioned. Put it in
-a Hetzner project of its own.
+**State.** The org keeps all state in one versioned AWS S3 bucket, in
+an AWS account that holds nothing else. Each repo has a prefix: keys
+are `<prefix>/<stack>/terraform.tfstate`, workspaces go under
+`<prefix>/env:`, and OpenTofu's S3 lock file (`use_lockfile`) locks.
+Each repo has its own IAM user, limited to its prefix: it can read,
+write and list there, but cannot change the bucket or delete old
+versions. A new repo needs that user and policy (the owner makes them)
+and a 1Password item with its key.
 
-**State history.** An unversioned bucket keeps no old state, so `apply`
-first copies the current state object to `<stack>/history/<UTC
-time>.tfstate` (server-side: it stays encrypted), keeping the newest
-`infra.state.history` (100). Same `varlock run` as the apply: no extra
-1Password approval. To roll back, copy a history object over
-`<stack>/terraform.tfstate` (the owner, with the stack's lock free).
+`endpoint` points the backend at an S3-compatible service instead; it
+turns on path style and skips the AWS-only checks.
+
+**State history** is the bucket's versioning (old versions expire by
+the bucket's lifecycle rule). To roll back, the owner copies an old
+version over `<prefix>/<stack>/terraform.tfstate` with the stack's lock
+free.
+
+**Two AWS keys.** The state backend reads `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY`. The AWS provider reads the same names by
+default, so a stack that uses it must give it its own key:
+
+```nix
+variable.aws_access_key_id.sensitive = true;
+variable.aws_secret_access_key.sensitive = true;
+provider.aws = {
+  region = "eu-central-1";
+  access_key = "\${var.aws_access_key_id}";
+  secret_key = "\${var.aws_secret_access_key}";
+};
+```
+
+with `TF_VAR_aws_access_key_id` and `TF_VAR_aws_secret_access_key` in
+the stack's `.env.schema`. A stack whose AWS provider has no key of
+its own fails to evaluate.
 
 **Test stacks.** `infra.stacks.<stack>.test = true` marks a stack that
 is brought up and torn down whole: its check fails on any
@@ -91,12 +117,12 @@ imports:
 |---|---|
 | `plan <stack>` | `init`, then a plan saved encrypted to `.tofu/<stack>/tfplan`, stamped with the commit and time, and a summary (counts per action and resource type) |
 | `destroy <stack>` | the same for a destroy of the whole stack |
-| `apply <stack>` | backs up the state, applies exactly the saved plan, then `facts` (after a destroy: removes `facts.json`). Refuses on `main`, with uncommitted `.nix`/`infra/` changes, without a saved plan, with a plan from another commit, or one older than `org.terranix.planMaxAge` (30 min) |
+| `apply <stack>` | applies exactly the saved plan, then `facts` (after a destroy: removes `facts.json`). Refuses on `main`, with uncommitted `.nix`/`infra/` changes, without a saved plan, with a plan from another commit, or one older than `org.terranix.planMaxAge` (30 min) |
 | `teardown-check <stack>` | after a destroy: the state is empty and every `org.terranix.teardownChecks.<stack>` command prints nothing |
 | `facts <stack>` | writes and stages `infra/<stack>/facts.json` |
 | `tofu <stack> <args>` | any other tofu command |
 | `env-check [stack]` | resolves the `.env.schema`, values masked |
-| `bootstrap-state` | the state bucket, once |
+| `state-check` | proves the state bucket works with the repo's key: versioning on, the prefix lists, a second create-only write is refused. Changes nothing lasting. Once per new repo and after a policy change |
 
 A test cycle is `plan`, `apply`, the tests, `destroy`, `apply`,
 `teardown-check`. Provider leftovers are repo knowledge, so the repo
@@ -115,16 +141,16 @@ org.terranix.teardownChecks.clan-test = {
 
 `infra/.env.schema` holds `op://` references only, in a 1Password vault
 named like the repo. Typical: the provider token (`HCLOUD_TOKEN`), the
-S3 key (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`),
+state key (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`),
 `TF_VAR_state_passphrase`. Never a secret in a tofu output, Nix code or
 a commit. The org rule: the external-systems skill,
 `references/secrets.md` and `references/infra-repos.md`.
 
 ## Gates
 
-Agents may run `plan`, `facts`, `env-check`, `teardown-check` and
-read-only `tofu` commands. `apply`, `destroy`, `import`, `state`
-changes and `bootstrap-state` are the owner's, except on a test stack
+Agents may run `plan`, `facts`, `env-check`, `teardown-check`,
+`state-check` and read-only `tofu` commands. `apply`, `destroy`,
+`import` and `state` changes are the owner's, except on a test stack
 the repo's `AGENTS.md` names: agents apply and destroy it, and always
 destroy it when its tests end. The flow: PR, plan, apply from the
 branch, commit `facts.json`, merge.

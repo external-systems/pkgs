@@ -10,10 +10,7 @@
 #   wrapper        `tofu-<name>`: from the repo root, links the config
 #                  into .tofu/<name>, enters it and runs tofu inside
 #                  `varlock run` (credentials from 1Password, for this
-#                  one command, redacted from the output). With
-#                  `--backup-state` first (hetzner-s3), it copies the
-#                  current state to <name>/history/ before tofu runs,
-#                  in the same `varlock run` (one 1Password approval)
+#                  one command, redacted from the output)
 #   validate       offline `tofu validate` (a check)
 #   noPreventDestroy  check: no resource has lifecycle.prevent_destroy
 #                  (flakeModules.terranix runs it on test stacks)
@@ -35,7 +32,7 @@
 }: let
   inherit (pkgs) lib;
 
-  configuration = terranix.lib.terranixConfiguration {
+  evaluated = terranix.lib.terranixConfiguration {
     inherit pkgs;
     modules =
       [
@@ -47,6 +44,19 @@
     extraArgs = extraArgs // {stack = name;};
   };
 
+  # The state backend reads AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY,
+  # and so does the AWS provider by default: without a key of its own
+  # the provider would run with the state key. Every provider "aws"
+  # block (aliases too) must set access_key and secret_key, e.g. from
+  # var.aws_access_key_id (TF_VAR_aws_access_key_id in .env.schema).
+  usesAws = lib.any (req: lib.hasSuffix "hashicorp/aws" (req.source or "")) (lib.attrValues (evaluated.config.terraform.required_providers or {}));
+  awsBlocks = lib.toList (evaluated.config.provider.aws or []);
+  awsKeyless = lib.any (b: !(b ? access_key && b ? secret_key)) awsBlocks;
+  configuration =
+    lib.throwIf (state.backend == "s3" && usesAws && (awsBlocks == [] || awsKeyless))
+    "stack ${name}: the AWS provider would use the state backend's AWS_ACCESS_KEY_ID; set provider.aws.access_key and secret_key from variables of its own (TF_VAR_aws_access_key_id, TF_VAR_aws_secret_access_key)"
+    evaluated;
+
   # "hetznercloud/hcloud" (or with a registry host) -> p.hetznercloud_hcloud,
   # nixpkgs' terraform-providers naming.
   pluginOf = p: local: req: let
@@ -56,7 +66,7 @@
   in
     p.${attr} or (throw "stack ${name}: provider ${local} (${req.source}) has no nixpkgs plugin terraform-providers.${attr}; set infra.stacks.${name}.providers");
 
-  inferred = p: lib.mapAttrsToList (pluginOf p) (configuration.config.terraform.required_providers or {});
+  inferred = p: lib.mapAttrsToList (pluginOf p) (evaluated.config.terraform.required_providers or {});
 
   tofu = pkgs.opentofu.withPlugins (
     if providers == null
@@ -65,37 +75,6 @@
   );
 
   workdir = ".tofu/${name}";
-
-  # hetzner-s3 only: a server-side copy of the state into history.
-  backup = pkgs.writeShellApplication {
-    name = "state-backup-${name}";
-    runtimeInputs = [pkgs.awscli2 pkgs.coreutils pkgs.gnugrep];
-    text = builtins.readFile ./state-backup-hetzner-s3.sh;
-    runtimeEnv = {
-      BUCKET = state.bucket;
-      ENDPOINT = "https://${state.location}.your-objectstorage.com";
-      REGION = state.location;
-      STACK = name;
-      KEEP = toString (state.history or 100);
-    };
-  };
-
-  # What `varlock run` executes: tofu, or the backup and then tofu.
-  run = pkgs.writeShellApplication {
-    name = "tofu-${name}-run";
-    runtimeInputs = [tofu];
-    text = ''
-      if [ "''${1:-}" = --backup-state ]; then
-        shift
-        ${
-        if state.backend == "hetzner-s3"
-        then "${backup}/bin/state-backup-${name}"
-        else ''echo "state backup: local state, nothing to copy"''
-      }
-      fi
-      exec tofu "$@"
-    '';
-  };
 in {
   inherit configuration tofu;
   providers =
@@ -115,7 +94,7 @@ in {
       if [ -x /run/wrappers/bin/op ]; then
         export PATH="/run/wrappers/bin:$PATH"
       fi
-      exec bunx varlock@${varlockVersion} run --path "$root/${envSchemaDir}/" -- ${run}/bin/tofu-${name}-run "$@"
+      exec bunx varlock@${varlockVersion} run --path "$root/${envSchemaDir}/" -- tofu "$@"
     '';
   };
 

@@ -6,11 +6,12 @@
 #   checks.tofu-validate-<stack>  offline `tofu validate`
 #   checks.tofu-test-stack-<stack> a test stack (infra.stacks.<s>.test)
 #                                 has no prevent_destroy
-#   packages.bootstrap-state      makes the state bucket and proves its
-#                                 lock (infra.state.backend = "hetzner-s3")
+#   packages.state-check          proves the state bucket's versioning,
+#                                 the repo's prefix and the lock, with the
+#                                 repo's own key (infra.state.backend = "s3")
 #   legacyPackages.infra.<stack>  configuration, tofu and providers, for
 #                                 inspection (nix build .#infra.<stack>.configuration)
-# The shell side (plan, apply, facts, tofu, env-check, bootstrap-state,
+# The shell side (plan, apply, facts, tofu, env-check, state-check,
 # and the apply gates) is the devenv module org-pkgs/devenv/terranix.
 #
 # A stack is a terranix module. It gets the module args `stack` (its
@@ -39,8 +40,8 @@
   mkStack = import ./terranix/stack.nix {inherit (orgInputs) terranix;};
   # Every stack reads the state settings through here.
   state =
-    lib.throwIf (cfg.state.backend == "hetzner-s3" && (cfg.state.bucket == null || cfg.state.location == null))
-    "infra.state: backend hetzner-s3 needs bucket and location"
+    lib.throwIf (cfg.state.backend == "s3" && (cfg.state.bucket == null || cfg.state.region == null || cfg.state.prefix == null))
+    "infra.state: backend s3 needs bucket, region and prefix"
     cfg.state;
 in {
   key = "external-systems/pkgs#flakeModules.terranix";
@@ -96,29 +97,36 @@ in {
 
     state = {
       backend = mkOption {
-        type = types.nullOr (types.enum ["hetzner-s3"]);
+        type = types.nullOr (types.enum ["s3"]);
         default = null;
-        description = "Where every stack keeps its state. null: local, in .tofu/<stack> (fixtures and experiments only).";
+        description = "Where every stack keeps its state. s3: an S3 bucket (AWS unless `endpoint` is set). null: local, in .tofu/<stack> (fixtures and experiments only).";
       };
       bucket = mkOption {
         type = types.nullOr types.str;
         default = null;
-        description = "hetzner-s3: the bucket (one per repo; key <stack>/terraform.tfstate).";
+        description = "s3: the bucket. The org shares one versioned bucket; each repo keeps its stacks under its own `prefix`.";
       };
-      location = mkOption {
-        type = types.nullOr (types.enum ["fsn1" "nbg1" "hel1"]);
+      region = mkOption {
+        type = types.nullOr types.str;
         default = null;
-        description = "hetzner-s3: the Object Storage location.";
+        example = "eu-central-1";
+        description = "s3: the bucket's region.";
+      };
+      prefix = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "infrastructure";
+        description = "s3: this repo's key prefix, by convention the repo name. Keys: <prefix>/<stack>/terraform.tfstate; workspaces under <prefix>/env:. The repo's IAM user is limited to it.";
+      };
+      endpoint = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "s3: an S3-compatible endpoint URL instead of AWS (path style, AWS-only checks skipped).";
       };
       encryption = mkOption {
         type = types.bool;
         default = true;
         description = "Encrypt state and plans (enforced), passphrase TF_VAR_state_passphrase.";
-      };
-      history = mkOption {
-        type = types.ints.positive;
-        default = 100;
-        description = "hetzner-s3: state copies kept per stack under <stack>/history/ (`apply` makes one before every apply; the bucket is unversioned, so this is the only history).";
       };
     };
 
@@ -150,15 +158,17 @@ in {
     in {
       packages =
         lib.mapAttrs' (name: s: lib.nameValuePair "tofu-${name}" s.wrapper) stacks
-        // lib.optionalAttrs (cfg.state.backend == "hetzner-s3") {
-          bootstrap-state = pkgs.writeShellApplication {
-            name = "bootstrap-state";
+        // lib.optionalAttrs (cfg.state.backend == "s3") {
+          state-check = pkgs.writeShellApplication {
+            name = "state-check";
             runtimeInputs = [pkgs.awscli2 pkgs.coreutils];
-            text = builtins.readFile ./terranix/bootstrap-hetzner-s3.sh;
+            text = builtins.readFile ./terranix/state-check-s3.sh;
             runtimeEnv = {
-              BUCKET = cfg.state.bucket;
-              ENDPOINT = "https://${cfg.state.location}.your-objectstorage.com";
-              REGION = cfg.state.location;
+              BUCKET = state.bucket;
+              REGION = state.region;
+              PREFIX = state.prefix;
+              # Empty: AWS.
+              ENDPOINT = toString state.endpoint;
             };
           };
         };

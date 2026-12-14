@@ -5,7 +5,7 @@
 #   plan <stack> [args]   init, then plan saved (encrypted) to .tofu/<stack>/tfplan,
 #                         stamped with the commit and time, and a summary
 #   destroy <stack>       plan the destroy of the whole stack (then `apply`)
-#   apply <stack>         back up the state, apply exactly that saved plan,
+#   apply <stack>         apply exactly that saved plan,
 #                         then `facts` (or, after a destroy, drop facts.json)
 #   teardown-check <stack> prove a destroyed stack left nothing: empty
 #                         state plus the repo's org.terranix.teardownChecks
@@ -13,7 +13,7 @@
 #                         stack has a `facts` output)
 #   tofu <stack> <args>   any other tofu command on the stack
 #   env-check [stack]     resolve the stack's .env.schema, values masked
-#   bootstrap-state       make the state bucket and prove its lock (once)
+#   state-check           prove the state bucket works with this repo's key
 #
 # Every run reads its credentials from 1Password through varlock inside
 # the flake's tofu-<stack> wrapper: the shell itself never holds a
@@ -84,7 +84,7 @@ in {
     varlockVersion = lib.mkOption {
       type = lib.types.str;
       default = "1.24.0";
-      description = "varlock release for env-check and bootstrap-state. Keep in step with the flake's infra.varlockVersion.";
+      description = "varlock release for env-check and state-check. Keep in step with the flake's infra.varlockVersion.";
     };
     planMaxAge = lib.mkOption {
       type = lib.types.ints.positive;
@@ -120,7 +120,7 @@ in {
       };
 
       apply = {
-        description = "apply <stack>: back up the state, apply the plan saved by `plan`/`destroy`, then write (or drop) its facts";
+        description = "apply <stack>: apply the plan saved by `plan`/`destroy`, then write (or drop) its facts";
         exec = ''
           ${stack "apply <stack>"}
           if [ "$(git branch --show-current)" = main ]; then
@@ -147,7 +147,7 @@ in {
             echo "apply refuses: the plan is ''${age}s old (max ${toString cfg.planMaxAge}s); plan again" >&2
             exit 1
           fi
-          "$tofu" --backup-state apply tfplan
+          "$tofu" apply tfplan
           rm -f ".tofu/$stack/tfplan" "$meta"
           if [ "$mode" = destroy ]; then
             if [ -e "infra/$stack/facts.json" ]; then
@@ -231,12 +231,13 @@ in {
         '';
       };
 
-      bootstrap-state = {
-        description = "Make the state bucket and prove its lock (once, owner only)";
+      state-check = {
+        description = "state-check: prove the state bucket's versioning, this repo's prefix and the lock, with the repo's own key (changes nothing lasting)";
         exec = ''
           cd "$DEVENV_ROOT"
           ${op}
-          ${varlock} run --path infra/ -- nix run .#bootstrap-state
+          checker="$(nix build --no-link --print-out-paths .#state-check)/bin/state-check"
+          ${varlock} run --path infra/ -- "$checker"
         '';
       };
     };

@@ -13,39 +13,64 @@
   # flakeModules.python's builder on a one-CLI fixture workspace: the
   # shipped set stamps the commit count into the store name and the wheel
   # metadata; the check set keeps the pyproject version.
-  perSystem = {pkgs, ...}: let
+  perSystem = {
+    lib,
+    pkgs,
+    ...
+  }: let
     ws = inputs.self.lib.python.mkWorkspace {
       inherit pkgs;
       root = ../flakeModules/python/fixture;
       revCount = 7;
     };
     # flakeModules.terranix's builder on a one-resource fixture stack.
-    stack = inputs.self.lib.terranix.mkStack {
-      inherit pkgs;
-      name = "fixture";
-      module = ../flakeModules/terranix/fixture;
-      state = {
-        backend = "hetzner-s3";
-        bucket = "fixture-tfstate";
-        location = "hel1";
-        encryption = true;
+    mkFixture = name: module:
+      inputs.self.lib.terranix.mkStack {
+        inherit pkgs name module;
+        state = {
+          backend = "s3";
+          bucket = "fixture-tfstate";
+          region = "eu-central-1";
+          prefix = "fixture-repo";
+          endpoint = null;
+          encryption = true;
+        };
+        envSchemaDir = "infra";
+        varlockVersion = "1.24.0";
       };
-      envSchemaDir = "infra";
-      varlockVersion = "1.24.0";
-    };
+    stack = mkFixture "fixture" ../flakeModules/terranix/fixture;
+    # The AWS provider must not fall back to the state backend's
+    # AWS_ACCESS_KEY_ID: a stack that leaves it keyless fails to evaluate.
+    awsStack = provider:
+      (mkFixture "aws" {
+        terraform.required_providers.aws.source = "hashicorp/aws";
+        inherit provider;
+      }).configuration.drvPath;
+    awsKeyless = builtins.tryEval (awsStack {aws.region = "eu-central-1";});
+    awsKeyed = builtins.tryEval (awsStack {
+      aws = {
+        region = "eu-central-1";
+        access_key = "\${var.aws_access_key_id}";
+        secret_key = "\${var.aws_secret_access_key}";
+      };
+    });
   in {
     # Generated config: the state module, encryption and the facts
     # output are there; the inferred provider validates offline.
     checks.terranix-module = pkgs.runCommand "terranix-module" {nativeBuildInputs = [pkgs.jq];} ''
       c=${stack.configuration}
-      jq -e '.terraform.backend.s3.key == "fixture/terraform.tfstate"' $c
+      jq -e '.terraform.backend.s3.key == "fixture-repo/fixture/terraform.tfstate"' $c
+      jq -e '.terraform.backend.s3.workspace_key_prefix == "fixture-repo/env:"' $c
       jq -e '.terraform.backend.s3.use_lockfile == true' $c
+      jq -e '.terraform.backend.s3 | has("endpoints") or has("use_path_style") | not' $c
       jq -e '.terraform.encryption.state.enforced == true' $c
       jq -e '.output.facts.sensitive == false and .output.facts.value.keyId != null' $c
       jq -e '.resource.hcloud_ssh_key.admin.name == "fixture-admin"' $c
       test ${toString (builtins.length (stack.providers pkgs.terraform-providers))} = 1
       ls ${stack.validate} >/dev/null
       ls ${stack.noPreventDestroy} >/dev/null
+      test ${lib.boolToString awsKeyless.success} = false
+      test ${lib.boolToString awsKeyed.success} = true
       touch $out
     '';
 

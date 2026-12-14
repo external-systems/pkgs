@@ -27,7 +27,7 @@ in {
       python = bind ../flakeModules/python.nix;
       # terranix + OpenTofu for repos with infra/<stack>/default.nix:
       # tofu-<stack> wrappers (credentials through varlock), offline
-      # validate checks, state backend + encryption, bootstrap-state.
+      # validate checks, state backend + encryption, state-check.
       terranix = bind ../flakeModules/terranix.nix;
       # treefmt + docs + vmTests + python + terranix + checks.lock-sync + apps.sync-locks +
       # docs as checks: the one import every repo's flake.nix needs

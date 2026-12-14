@@ -2,12 +2,21 @@
 # `infra.state` and, unless switched off, OpenTofu state and plan
 # encryption.
 #
-# hetzner-s3: Hetzner Object Storage, one bucket per repo, key
-# <stack>/terraform.tfstate, OpenTofu's S3 lock file. Hetzner refuses
-# conditional writes on versioned buckets, so the bucket stays
-# unversioned (`bootstrap-state` makes it so and proves the lock).
+# s3: one versioned bucket for the whole org, key
+# <prefix>/<stack>/terraform.tfstate (one prefix per repo; the repo's
+# IAM user may touch only its prefix), OpenTofu's S3 lock file.
+# Workspaces go under <prefix>/env: as well, so a prefix-limited user
+# can list them. Bucket versioning is the history: roll back by copying
+# an old version over the current object. `state-check` proves
+# versioning and the lock with the repo's own key.
+#
 # Credentials: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY from the
-# .env.schema.
+# .env.schema belong to the state backend. A stack that uses the AWS
+# provider gives it a key of its own (stack.nix refuses otherwise), or
+# the provider would run with the state key.
+#
+# endpoint: an S3-compatible service instead of AWS. It turns on path
+# style and skips the AWS-only calls and checksums.
 #
 # null: local state in .tofu/<stack> (gitignored): fixtures and
 # throwaway experiments only.
@@ -23,23 +32,26 @@
     # use_lockfile and state encryption.
     {required_version = ">= 1.10";}
 
-    (lib.mkIf (state.backend == "hetzner-s3") {
-      backend.s3 = {
-        inherit (state) bucket;
-        key = "${name}/terraform.tfstate";
-        # Hetzner has no regions; any string passes with validation off.
-        region = state.location;
-        endpoints.s3 = "https://${state.location}.your-objectstorage.com";
-        use_path_style = true;
-        use_lockfile = true;
-        skip_credentials_validation = true;
-        skip_requesting_account_id = true;
-        skip_metadata_api_check = true;
-        skip_region_validation = true;
-        # Hetzner does not implement the newer AWS checksums
-        # (opentofu/opentofu#2605).
-        skip_s3_checksum = true;
-      };
+    (lib.mkIf (state.backend == "s3") {
+      backend.s3 = lib.mkMerge [
+        {
+          inherit (state) bucket region;
+          key = "${state.prefix}/${name}/terraform.tfstate";
+          workspace_key_prefix = "${state.prefix}/env:";
+          use_lockfile = true;
+        }
+        (lib.mkIf (state.endpoint != null) {
+          endpoints.s3 = state.endpoint;
+          use_path_style = true;
+          skip_credentials_validation = true;
+          skip_requesting_account_id = true;
+          skip_metadata_api_check = true;
+          skip_region_validation = true;
+          # Most S3-compatible services lack the newer AWS checksums
+          # (opentofu/opentofu#2605).
+          skip_s3_checksum = true;
+        })
+      ];
     })
 
     # https://opentofu.org/docs/language/state/encryption/
