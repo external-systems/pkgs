@@ -89,6 +89,23 @@ in {
               so another branch's plan is refused.
             '';
           };
+          teardownChecks = mkOption {
+            type = types.functionTo (types.attrsOf types.str);
+            default = _: {};
+            example = lib.literalExpression ''
+              pkgs: {
+                servers = "''${pkgs.hcloud}/bin/hcloud server list -o noheader -l stack=clan-test";
+              }
+            '';
+            description = ''
+              pkgs -> named shell commands that must print nothing after a
+              destroy: what they print is something the destroy left.
+              `down <stack>` and `teardown-check <stack>` run them in the
+              repo root inside the stack's own `varlock run`, so the
+              provider tokens of its .env.schema are set and the check
+              costs no extra 1Password approval. Read-only commands only.
+            '';
+          };
         };
       });
     };
@@ -145,6 +162,7 @@ in {
           inherit (s) providers extraModules;
           inherit state;
           inherit (s) test;
+          teardownChecks = s.teardownChecks pkgs;
           module = "${root}/${name}";
           extraArgs = cfg.extraArgs // s.extraArgs;
           envSchemaDir =

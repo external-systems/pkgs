@@ -7,7 +7,8 @@
 #   tofu-<stack> --destroy [args]  the same, for a destroy of the whole stack
 #   tofu-<stack> --apply           apply that saved plan, then write (or drop) facts
 #   tofu-<stack> --up              test stacks: plan and apply in one step
-#   tofu-<stack> --down            test stacks: destroy in one step, then prove the state empty
+#   tofu-<stack> --down            test stacks: destroy in one step, then the teardown check
+#   tofu-<stack> --teardown-check  the state is empty and the stack's teardownChecks find nothing
 #   tofu-<stack> --facts           write infra/<stack>/facts.json from the `facts` output
 #   tofu-<stack> <tofu args>       any other tofu command
 #
@@ -33,6 +34,7 @@ branch="$(git -C "$root" branch --show-current)"
 # Test stacks record the branch that applied them (terraform_data.test_branch).
 export TF_VAR_test_branch="$branch"
 export TERRANIX_FACTS="$root/$facts"
+export TERRANIX_ROOT="$root"
 
 run() {
   (cd "$workdir" && "$VARLOCK" run --path "$root/$ENV_SCHEMA_DIR/" -- "$RUNNER" "$@")
@@ -125,6 +127,9 @@ case "${1:-}" in
     rm -f "$workdir/tfplan" "$meta"
     run down
     stage_facts destroy
+    ;;
+  --teardown-check)
+    run teardown-check
     ;;
   --facts)
     run facts

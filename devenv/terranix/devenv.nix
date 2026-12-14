@@ -10,14 +10,15 @@
 #   up <stack>             test stacks: plan and apply in one step
 #   down <stack>           test stacks: destroy in one step, then teardown-check
 #   teardown-check <stack> prove a destroyed stack left nothing: empty
-#                          state plus the repo's org.terranix.teardownChecks
+#                          state plus the stack's infra.stacks.<stack>.teardownChecks
 #   facts <stack>          write and stage infra/<stack>/facts.json
 #   tofu <stack> <args>    any other tofu command on the stack
 #   env-check [stack]      resolve the stack's .env.schema, values masked
 #   state-check            prove the state bucket works with this repo's key
 #
 # Each verb is one call of the flake's tofu-<stack> wrapper, which runs
-# the gates first and then one `varlock run` (one 1Password approval):
+# the gates first and then one `varlock run` (one 1Password approval,
+# also for `down` and `teardown-check`, whose provider checks run inside it):
 # the shell itself never holds a secret. apply refuses on main, with
 # uncommitted .nix changes, and with a plan of another config or older
 # than planMaxAge, so what is applied is what was reviewed on a PR
@@ -46,33 +47,15 @@
     export TERRANIX_PLAN_MAX_AGE=${toString cfg.planMaxAge}
   '';
 
-  # The repo's provider checks for $stack; sets left=1 on a leftover.
-  providerChecks = lib.concatStrings (lib.mapAttrsToList (stackName: checks: ''
-      if [ "$stack" = ${lib.escapeShellArg stackName} ]; then
-        ${lib.concatStrings (lib.mapAttrsToList (check: cmd: ''
-          found="$( (${cmd}) 2>&1 | grep -v '^\s*$' || true)"
-          if [ -n "$found" ]; then
-            echo ${lib.escapeShellArg "${check}: left"} >&2
-            echo "$found" | sed 's/^/  /' >&2
-            left=1
-          else
-            echo ${lib.escapeShellArg "${check}: none"}
-          fi
-        '')
-        checks)}
-      fi
-    '')
-    cfg.teardownChecks);
-
-  verdict = ''
-    if [ "$left" = 0 ]; then echo "teardown-check $stack: clean"; else echo "teardown-check $stack: something is left" >&2; exit 1; fi
-  '';
-
   verb = usage: flag: ''
     ${stack usage}
     exec "$tofu" ${flag} "$@"
   '';
 in {
+  imports = [
+    (lib.mkRemovedOptionModule ["org" "terranix" "teardownChecks"] "set infra.stacks.<stack>.teardownChecks in the flake instead: the checks now run inside the stack's own approval")
+  ];
+
   options.org.terranix = {
     varlock = lib.mkOption {
       type = lib.types.package;
@@ -84,18 +67,6 @@ in {
       type = lib.types.ints.positive;
       default = 1800;
       description = "Seconds a saved plan stays applicable; `apply` refuses an older one.";
-    };
-    teardownChecks = lib.mkOption {
-      type = lib.types.attrsOf (lib.types.attrsOf lib.types.str);
-      default = {};
-      example = lib.literalExpression ''{clan-test.servers = "hcloud server list -o noheader -l stack=clan-test";}'';
-      description = ''
-        Per stack, named shell commands `teardown-check <stack>` and
-        `down <stack>` run after a destroy, in the repo root. Each must
-        print nothing (blank lines aside): what it prints is something
-        the destroy left. They run in the devenv shell, so the repo's
-        credential wrappers (e.g. hcloud through varlock) work.
-      '';
     };
   };
 
@@ -124,32 +95,13 @@ in {
       };
 
       down = {
-        description = "down <stack>: test stacks only: destroy in one step, then the teardown check";
-        exec = ''
-          ${stack "down <stack>"}
-          "$tofu" --down
-          left=0
-          ${providerChecks}
-          ${verdict}
-        '';
+        description = "down <stack>: test stacks only: destroy in one step, then the teardown check (one 1Password approval)";
+        exec = verb "down <stack>" "--down";
       };
 
       teardown-check = {
-        description = "teardown-check <stack>: after a destroy, prove nothing is left (empty state, plus the repo's teardownChecks)";
-        exec = ''
-          ${stack "teardown-check <stack>"}
-          left=0
-          state="$("$tofu" state list 2>&1 | grep -v '^\s*$' || true)"
-          if [ -n "$state" ]; then
-            echo "state: still holds" >&2
-            echo "$state" | sed 's/^/  /' >&2
-            left=1
-          else
-            echo "state: empty"
-          fi
-          ${providerChecks}
-          ${verdict}
-        '';
+        description = "teardown-check <stack>: after a destroy, prove nothing is left: empty state and the stack's teardownChecks (one 1Password approval)";
+        exec = verb "teardown-check <stack>" "--teardown-check";
       };
 
       facts = {
