@@ -4,6 +4,8 @@
 #                                 .tofu/<stack>, run inside `varlock run`
 #                                 (credentials from 1Password, per command)
 #   checks.tofu-validate-<stack>  offline `tofu validate`
+#   checks.tofu-test-stack-<stack> a test stack (infra.stacks.<s>.test)
+#                                 has no prevent_destroy
 #   packages.bootstrap-state      makes the state bucket and proves its
 #                                 lock (infra.state.backend = "hetzner-s3")
 #   legacyPackages.infra.<stack>  configuration, tofu and providers, for
@@ -72,6 +74,16 @@ in {
             default = [];
             description = "Terranix modules added to this stack.";
           };
+          test = mkOption {
+            type = types.bool;
+            default = false;
+            description = ''
+              A test stack: brought up and torn down whole (agents may
+              apply and destroy it; the repo's AGENTS.md says so). Its
+              check `tofu-test-stack-<stack>` fails when any resource has
+              lifecycle.prevent_destroy, and the shell marks its plans.
+            '';
+          };
         };
       });
     };
@@ -102,6 +114,11 @@ in {
         type = types.bool;
         default = true;
         description = "Encrypt state and plans (enforced), passphrase TF_VAR_state_passphrase.";
+      };
+      history = mkOption {
+        type = types.ints.positive;
+        default = 100;
+        description = "hetzner-s3: state copies kept per stack under <stack>/history/ (`apply` makes one before every apply; the bucket is unversioned, so this is the only history).";
       };
     };
 
@@ -146,9 +163,13 @@ in {
           };
         };
 
-      checks = lib.mapAttrs' (name: s: lib.nameValuePair "tofu-validate-${name}" s.validate) stacks;
+      checks =
+        lib.mapAttrs' (name: s: lib.nameValuePair "tofu-validate-${name}" s.validate) stacks
+        // lib.mapAttrs' (name: s: lib.nameValuePair "tofu-test-stack-${name}" s.noPreventDestroy)
+        (lib.filterAttrs (name: _: cfg.stacks.${name}.test) stacks);
 
-      legacyPackages.infra = stacks;
+      # settings: what the shell (org-pkgs/devenv/terranix) reads.
+      legacyPackages.infra = lib.mapAttrs (name: s: s // {settings = {inherit (cfg.stacks.${name}) test;};}) stacks;
     };
   };
 }
