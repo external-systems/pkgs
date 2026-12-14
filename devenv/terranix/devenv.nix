@@ -13,6 +13,8 @@
 #                          state plus the stack's infra.stacks.<stack>.teardownChecks
 #   facts <stack>          write and stage infra/<stack>/facts.json
 #   tofu <stack> <args>    any other tofu command on the stack
+#   cli <stack> <name> ... a provider CLI of the stack (hcloud, flarectl)
+#                          with its credentials
 #   env-check [stack]      resolve the stack's .env.schema, values masked
 #   state-check            prove the state bucket works with this repo's key
 #
@@ -112,6 +114,11 @@ in {
       tofu = {
         description = "tofu <stack> <args>: any other OpenTofu command on a stack, with its credentials";
         exec = verb "tofu <stack> <args>" "";
+      };
+
+      cli = {
+        description = "cli <stack> <name> <args>: a provider CLI of the stack's modules (hcloud, flarectl) with its credentials";
+        exec = verb "cli <stack> <name> <args>" "--cli";
       };
 
       env-check = {

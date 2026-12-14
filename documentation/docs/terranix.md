@@ -26,7 +26,7 @@ Split by purpose, environment and blast radius, never by file count.
 
 | Output | What |
 |---|---|
-| `packages.tofu-<stack>` | the stack's one entry: links the config into `.tofu/<stack>`, runs the gates, then one `varlock run` per verb (credentials from 1Password for that call, redacted). Verbs `--plan`, `--destroy`, `--apply`, `--up`, `--down`, `--facts`, or any tofu command. Carries `share/terranix/settings.json` (`test`, `hasFacts`) |
+| `packages.tofu-<stack>` | the stack's one entry: links the config into `.tofu/<stack>`, runs the gates, then one `varlock run` per verb (credentials from 1Password for that call, redacted). Verbs `--plan`, `--destroy`, `--apply`, `--up`, `--down`, `--teardown-check`, `--facts`, `--cli`, or any tofu command. Carries `share/terranix/settings.json` (`test`, `hasFacts`) |
 | `checks.tofu-validate-<stack>` | offline `tofu validate` against the Nix-built providers |
 | `checks.tofu-test-stack-<stack>` | a test stack (`infra.stacks.<stack>.test = true`) has no `prevent_destroy` |
 | `packages.state-check` | `s3` backend: proves versioning, the repo's prefix and the lock, with the repo's own key |
@@ -34,8 +34,11 @@ Split by purpose, environment and blast radius, never by file count.
 
 A stack module gets:
 
-- the arg `stack` (its name), plus `infra.extraArgs` and its own
-  `infra.stacks.<stack>.extraArgs` (a repo's data, such as a fleet);
+- the arg `stack` (its name), `fleet` and `infra` (the fleet and the
+  join, null without a fleet), plus `infra.extraArgs` and its own
+  `infra.stacks.<stack>.extraArgs`;
+- the org provider modules, off until enabled: `infra.hcloud`,
+  `infra.dns.cloudflare` (see "Fleet and provider modules");
 - the state module: the backend from `infra.state` and enforced state
   and plan encryption (`TF_VAR_state_passphrase`);
 - `infra.facts`: set it and the stack gets one non-sensitive output
@@ -58,7 +61,7 @@ _: {
       region = "eu-central-1";
       prefix = "my-repo";       # by convention the repo name
     };
-    extraArgs.fleet = import ../fleet.nix;   # optional
+    fleet = import ../fleet.nix;            # optional: see "Fleet and provider modules"
   };
 }
 ```
@@ -106,6 +109,58 @@ another branch is refused, since it would change that branch's
 objects; a destroy is always allowed. Whether agents may
 apply it is the repo's `AGENTS.md`.
 
+## Fleet and provider modules
+
+A repo whose stacks create servers describes them once, as **intent**,
+and lets the org modules write the resources:
+
+```nix
+# flake-parts/infra.nix
+{config, ...}: {
+  flake.lib.infra = config.infra.join;     # the join, for the inventory
+  infra.fleet = import ../fleet.nix;
+}
+```
+
+```nix
+# fleet.nix
+{
+  meta.name = "infra";                     # the `clan` label; null: no fleet
+  dns = { zone = "example.org"; subdomain = "infra"; aliases.hs = "m0"; };
+  stacks.clan-test = { provider = "hcloud"; publicPorts.tcp = ["443"]; };
+  machines.m0 = { stack = "clan-test"; location = "hel1"; type = "cpx22"; ipv4 = true; };
+  entries.edge = { stack = "clan-test"; kind = "floating"; family = "ipv6"; location = "hel1"; };
+}
+```
+
+```nix
+# infra/clan-test/default.nix: a stack is its modules and its ports
+_: {
+  infra.hcloud = {
+    enable = true;
+    firewall.extraRules = [{ protocol = "udp"; port = "51820"; description = "WireGuard"; }];
+  };
+  infra.dns.cloudflare.enable = true;
+}
+```
+
+| Piece | What |
+|---|---|
+| `infra.fleet` | schema `flakeModules/terranix/fleet-schema.nix`: `meta.name`, `dns`, `stacks` (provider, publicPorts), `machines` (stack, location, type, ipv4, tags, labels, publicPorts), `entries`. A repo adds its own machine fields by declaring `infra.fleet.machines` again; it may set `labels` from them |
+| facts | `infra/<stack>/facts.json`, schema `facts-schema.nix`, written by the provider modules' `facts` output. No free-form keys |
+| `infra.join` | read-only: `fleet`, `facts`, `machines`/`entries` (`{intent, facts}`), `missing`, `errors`, `ofStack`. Also the stack arg `infra`; the fleet is the stack arg `fleet` |
+| `checks.fleet` | fails on any `errors` (a fact for a machine not in the fleet, in the wrong stack, of another provider) |
+| `infra.hcloud` | servers (labels `clan`, `stack`, the machine's `labels`; `image` default `debian-13`, never drift), the `nodes` firewall (ICMP, SSH from `var.admin_cidrs`, `firewall.extraRules`, the stack's publicPorts), a firewall per machine with ports of its own, floating IPs, the `admin` SSH key, and the facts. Credentials: `HCLOUD_TOKEN`, `TF_VAR_admin_ssh_public_key`, `TF_VAR_admin_cidrs` |
+| `infra.dns.cloudflare` | `<machine>.<subdomain>.<zone>` AAAA (and A with IPv4), and the aliases, DNS-only, for the machines of this stack. The zone is only read. Credential: `CLOUDFLARE_API_TOKEN` (DNS edit on the zone) |
+
+Each provider module also brings its **teardown checks** (every object
+by its `stack=<stack>` label; DNS records under `.<subdomain>.<zone>`)
+and its **CLI** (`cli <stack> hcloud ...`, `cli <stack> flarectl ...`,
+with the stack's token). `infra.stacks.<stack>.teardownChecks` adds the
+repo's own. The DNS check sees every record under the domain, so two
+stacks sharing one domain would see each other's records: give each a
+`subdomain` until a stack can depend on another.
+
 ## The shell side
 
 `devenv.yaml`:
@@ -126,6 +181,7 @@ imports:
 | `teardown-check <stack>` | after a destroy: the state is empty and every `infra.stacks.<stack>.teardownChecks` command prints nothing |
 | `facts <stack>` | writes and stages `infra/<stack>/facts.json` |
 | `tofu <stack> <args>` | any other tofu command |
+| `cli <stack> <name> <args>` | a provider CLI of the stack's modules (`hcloud`, `flarectl`) with its credentials, one approval |
 | `env-check [stack]` | resolves the `.env.schema`, values masked |
 | `state-check` | proves the state bucket works with the repo's key: versioning on, the prefix lists, a second create-only write is refused. Changes nothing lasting. Once per new repo and after a policy change |
 

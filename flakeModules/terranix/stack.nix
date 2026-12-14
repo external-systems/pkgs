@@ -11,12 +11,16 @@
 #                  `varlock run` per verb (credentials from 1Password,
 #                  one approval, redacted from the output) of the runner
 #                  (./tofu-run.sh): --plan, --destroy, --apply, --up,
-#                  --down, --teardown-check, --facts, or any tofu
-#                  command. Also
+#                  --down, --teardown-check, --facts, --cli, or any
+#                  tofu command. Also
 #                  share/terranix/settings.json, what the shell reads
 #   teardownChecks the stack's leftover checks as one script (exit 1
-#                  on a leftover); the runner calls it after `down`
-#                  and in `teardown-check`, inside the same approval
+#                  on a leftover): the provider modules' own
+#                  (infra.teardownChecks) plus the `teardownChecks`
+#                  argument; the runner calls it after `down` and in
+#                  `teardown-check`, inside the same approval
+#   cli            the stack's provider CLIs as one dispatcher
+#                  (`--cli <name> <args>`, from infra.cli)
 #   validate       offline `tofu validate` (a check)
 #   noPreventDestroy  check: no resource has lifecycle.prevent_destroy
 #                  (flakeModules.terranix runs it on test stacks)
@@ -33,7 +37,7 @@
   # A test stack (infra.stacks.<name>.test): up/down, the branch lock.
   test ? false,
   # Named shell commands that must print nothing after a destroy (what
-  # they print is a leftover). They run in the repo root inside the
+  # they print is a leftover), on top of the provider modules' own. They run in the repo root inside the
   # stack's `varlock run`, so provider tokens are set: no extra approval.
   teardownChecks ? {},
   extraArgs ? {},
@@ -61,10 +65,22 @@
         module
         (import ./state.nix {inherit state name;})
         ./facts.nix
+        # The org provider modules: off until a stack enables them.
+        ./providers/common.nix
+        ./providers/hcloud.nix
+        ./providers/cloudflare-dns.nix
       ]
       ++ lib.optional test testBranch
       ++ extraModules;
-    extraArgs = extraArgs // {stack = name;};
+    # fleet and infra (the join) are null without an infra.fleet: the
+    # provider modules take them as args.
+    extraArgs =
+      {
+        fleet = null;
+        infra = null;
+      }
+      // extraArgs
+      // {stack = name;};
   };
 
   # The state backend reads AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY,
@@ -101,6 +117,11 @@
   hasFacts = evaluated.config.output ? facts;
   settings = {inherit test hasFacts;};
 
+  # The provider modules' checks and CLIs (providers/common.nix, via
+  # terranix's out-of-band _meta).
+  allChecks = (evaluated._meta.infra.teardownChecks or {}) // teardownChecks;
+  cli = evaluated._meta.infra.cli or {};
+
   # writeShellScript, not writeShellApplication: the commands are the
   # repo's, so shellcheck on them would fail the stack for style.
   checksScript = pkgs.writeShellScript "tofu-${name}-teardown-checks" ''
@@ -115,8 +136,22 @@
           echo ${lib.escapeShellArg "${check}: none"}
         fi
       '')
-      teardownChecks)}
+      allChecks)}
     exit "$left"
+  '';
+
+  # `cli <stack> <name> <args>`: a provider CLI of the stack's modules,
+  # run by the runner with the stack's credentials.
+  cliScript = pkgs.writeShellScript "tofu-${name}-cli" ''
+    tool="''${1:-}"
+    shift || true
+    case "$tool" in
+      ${lib.concatStrings (lib.mapAttrsToList (tool: cmd: ''
+        ${lib.escapeShellArg tool}) exec ${cmd} "$@" ;;
+      '')
+      cli)}
+      *) echo ${lib.escapeShellArg "stack ${name}: cli <${lib.concatStringsSep "|" (lib.attrNames cli)}> <args>"} >&2; exit 2 ;;
+    esac
   '';
 
   runner = pkgs.writeShellApplication {
@@ -127,12 +162,14 @@
       TEST = lib.boolToString test;
       HAS_FACTS = lib.boolToString hasFacts;
       TEARDOWN_CHECKS = "${checksScript}";
+      CLI = "${cliScript}";
     };
     text = builtins.readFile ./tofu-run.sh;
   };
 in {
   inherit configuration tofu settings;
   teardownChecks = checksScript;
+  cli = cliScript;
   providers =
     if providers == null
     then inferred
