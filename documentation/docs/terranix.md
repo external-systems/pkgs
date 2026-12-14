@@ -26,8 +26,9 @@ environment (`hcloud-test`, `hrobot-prod`), never by file count.
 |---|---|
 | `packages.tofu-<stack>` | `tofu` for the stack: links the config into `.tofu/<stack>`, runs inside `varlock run` (credentials from 1Password for that command, redacted) |
 | `checks.tofu-validate-<stack>` | offline `tofu validate` against the Nix-built providers |
+| `checks.tofu-test-stack-<stack>` | a test stack (`infra.stacks.<stack>.test = true`) has no `prevent_destroy` |
 | `packages.bootstrap-state` | `hetzner-s3` backend: makes the bucket, proves the lock |
-| `legacyPackages.infra.<stack>` | `configuration`, `tofu`, `providers`, for inspection: `nix build .#infra.<stack>.configuration` |
+| `legacyPackages.infra.<stack>` | `configuration`, `tofu`, `providers`, `settings` (what the shell reads), for inspection: `nix build .#infra.<stack>.configuration` |
 
 A stack module gets:
 
@@ -64,6 +65,18 @@ OpenTofu's S3 lock file (`use_lockfile`). Hetzner refuses conditional
 writes on versioned buckets, so the bucket stays unversioned. Put it in
 a Hetzner project of its own.
 
+**State history.** An unversioned bucket keeps no old state, so `apply`
+first copies the current state object to `<stack>/history/<UTC
+time>.tfstate` (server-side: it stays encrypted), keeping the newest
+`infra.state.history` (100). Same `varlock run` as the apply: no extra
+1Password approval. To roll back, copy a history object over
+`<stack>/terraform.tfstate` (the owner, with the stack's lock free).
+
+**Test stacks.** `infra.stacks.<stack>.test = true` marks a stack that
+is brought up and torn down whole: its check fails on any
+`prevent_destroy`, and plans say "(test stack)". Whether agents may
+apply it is the repo's `AGENTS.md`.
+
 ## The shell side
 
 `devenv.yaml`:
@@ -76,12 +89,25 @@ imports:
 
 | Script | Does |
 |---|---|
-| `plan <stack>` | `init`, then a plan saved encrypted to `.tofu/<stack>/tfplan` |
-| `apply <stack>` | applies exactly that plan, then `facts`. Refuses on `main`, with uncommitted `.nix`/`infra/` changes, or without a saved plan |
+| `plan <stack>` | `init`, then a plan saved encrypted to `.tofu/<stack>/tfplan`, stamped with the commit and time, and a summary (counts per action and resource type) |
+| `destroy <stack>` | the same for a destroy of the whole stack |
+| `apply <stack>` | backs up the state, applies exactly the saved plan, then `facts` (after a destroy: removes `facts.json`). Refuses on `main`, with uncommitted `.nix`/`infra/` changes, without a saved plan, with a plan from another commit, or one older than `org.terranix.planMaxAge` (30 min) |
+| `teardown-check <stack>` | after a destroy: the state is empty and every `org.terranix.teardownChecks.<stack>` command prints nothing |
 | `facts <stack>` | writes and stages `infra/<stack>/facts.json` |
 | `tofu <stack> <args>` | any other tofu command |
 | `env-check [stack]` | resolves the `.env.schema`, values masked |
 | `bootstrap-state` | the state bucket, once |
+
+A test cycle is `plan`, `apply`, the tests, `destroy`, `apply`,
+`teardown-check`. Provider leftovers are repo knowledge, so the repo
+lists them in `devenv.nix`:
+
+```nix
+org.terranix.teardownChecks.clan-test = {
+  servers = "hcloud server list -o noheader -l stack=clan-test";
+  dns = "flarectl dns list --zone example.org | grep -F .infra.example.org || true";
+};
+```
 
 `.gitignore`: `.tofu/`, `.env`, `.env.*`, `!*.env.schema`.
 
@@ -96,7 +122,9 @@ a commit. The org rule: the external-systems skill,
 
 ## Gates
 
-Agents may run `plan`, `facts`, `env-check` and read-only `tofu`
-commands. `apply`, `destroy`, `import`, `state` changes and
-`bootstrap-state` are the owner's. The flow: PR, plan, the owner applies
-from the branch and commits `facts.json`, merge.
+Agents may run `plan`, `facts`, `env-check`, `teardown-check` and
+read-only `tofu` commands. `apply`, `destroy`, `import`, `state`
+changes and `bootstrap-state` are the owner's, except on a test stack
+the repo's `AGENTS.md` names: agents apply and destroy it, and always
+destroy it when its tests end. The flow: PR, plan, apply from the
+branch, commit `facts.json`, merge.

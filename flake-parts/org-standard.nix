@@ -45,6 +45,7 @@
       jq -e '.resource.hcloud_ssh_key.admin.name == "fixture-admin"' $c
       test ${toString (builtins.length (stack.providers pkgs.terraform-providers))} = 1
       ls ${stack.validate} >/dev/null
+      ls ${stack.noPreventDestroy} >/dev/null
       touch $out
     '';
 

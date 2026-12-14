@@ -10,8 +10,13 @@
 #   wrapper        `tofu-<name>`: from the repo root, links the config
 #                  into .tofu/<name>, enters it and runs tofu inside
 #                  `varlock run` (credentials from 1Password, for this
-#                  one command, redacted from the output)
+#                  one command, redacted from the output). With
+#                  `--backup-state` first (hetzner-s3), it copies the
+#                  current state to <name>/history/ before tofu runs,
+#                  in the same `varlock run` (one 1Password approval)
 #   validate       offline `tofu validate` (a check)
+#   noPreventDestroy  check: no resource has lifecycle.prevent_destroy
+#                  (flakeModules.terranix runs it on test stacks)
 {terranix}: {
   pkgs,
   name,
@@ -60,6 +65,37 @@
   );
 
   workdir = ".tofu/${name}";
+
+  # hetzner-s3 only: a server-side copy of the state into history.
+  backup = pkgs.writeShellApplication {
+    name = "state-backup-${name}";
+    runtimeInputs = [pkgs.awscli2 pkgs.coreutils pkgs.gnugrep];
+    text = builtins.readFile ./state-backup-hetzner-s3.sh;
+    runtimeEnv = {
+      BUCKET = state.bucket;
+      ENDPOINT = "https://${state.location}.your-objectstorage.com";
+      REGION = state.location;
+      STACK = name;
+      KEEP = toString (state.history or 100);
+    };
+  };
+
+  # What `varlock run` executes: tofu, or the backup and then tofu.
+  run = pkgs.writeShellApplication {
+    name = "tofu-${name}-run";
+    runtimeInputs = [tofu];
+    text = ''
+      if [ "''${1:-}" = --backup-state ]; then
+        shift
+        ${
+        if state.backend == "hetzner-s3"
+        then "${backup}/bin/state-backup-${name}"
+        else ''echo "state backup: local state, nothing to copy"''
+      }
+      fi
+      exec tofu "$@"
+    '';
+  };
 in {
   inherit configuration tofu;
   providers =
@@ -79,7 +115,7 @@ in {
       if [ -x /run/wrappers/bin/op ]; then
         export PATH="/run/wrappers/bin:$PATH"
       fi
-      exec bunx varlock@${varlockVersion} run --path "$root/${envSchemaDir}/" -- tofu "$@"
+      exec bunx varlock@${varlockVersion} run --path "$root/${envSchemaDir}/" -- ${run}/bin/tofu-${name}-run "$@"
     '';
   };
 
@@ -90,6 +126,17 @@ in {
     cp ${configuration} config.tf.json
     tofu init -backend=false -input=false -no-color >/dev/null
     tofu validate -no-color
+    touch "$out"
+  '';
+
+  noPreventDestroy = pkgs.runCommand "tofu-no-prevent-destroy-${name}" {nativeBuildInputs = [pkgs.jq];} ''
+    found="$(jq -r '.resource // {} | to_entries[] | .key as $t | .value | to_entries[]
+      | select(.value.lifecycle.prevent_destroy == true) | "\($t).\(.key)"' ${configuration})"
+    if [ -n "$found" ]; then
+      echo "stack ${name} is a test stack (infra.stacks.${name}.test) but protects from destroy:" >&2
+      echo "$found" >&2
+      exit 1
+    fi
     touch "$out"
   '';
 }
