@@ -26,11 +26,11 @@ Split by purpose, environment and blast radius, never by file count.
 
 | Output | What |
 |---|---|
-| `packages.tofu-<stack>` | `tofu` for the stack: links the config into `.tofu/<stack>`, runs inside `varlock run` (credentials from 1Password for that command, redacted) |
+| `packages.tofu-<stack>` | the stack's one entry: links the config into `.tofu/<stack>`, runs the gates, then one `varlock run` per verb (credentials from 1Password for that call, redacted). Verbs `--plan`, `--destroy`, `--apply`, `--up`, `--down`, `--facts`, or any tofu command. Carries `share/terranix/settings.json` (`test`, `hasFacts`) |
 | `checks.tofu-validate-<stack>` | offline `tofu validate` against the Nix-built providers |
 | `checks.tofu-test-stack-<stack>` | a test stack (`infra.stacks.<stack>.test = true`) has no `prevent_destroy` |
 | `packages.state-check` | `s3` backend: proves versioning, the repo's prefix and the lock, with the repo's own key |
-| `legacyPackages.infra.<stack>` | `configuration`, `tofu`, `providers`, `settings` (what the shell reads), for inspection: `nix build .#infra.<stack>.configuration` |
+| `legacyPackages.infra.<stack>` | `configuration`, `tofu`, `providers`, `settings`, `wrapper`, for inspection: `nix build .#infra.<stack>.configuration` |
 
 A stack module gets:
 
@@ -100,7 +100,10 @@ its own fails to evaluate.
 
 **Test stacks.** `infra.stacks.<stack>.test = true` marks a stack that
 is brought up and torn down whole: its check fails on any
-`prevent_destroy`, and plans say "(test stack)". Whether agents may
+`prevent_destroy`, it gets `up` and `down`, and it records the branch
+that applied it (a `terraform_data.test_branch` resource). A plan from
+another branch is refused, since it would change that branch's
+objects; a destroy is always allowed. Whether agents may
 apply it is the repo's `AGENTS.md`.
 
 ## The shell side
@@ -115,17 +118,24 @@ imports:
 
 | Script | Does |
 |---|---|
-| `plan <stack>` | `init`, then a plan saved encrypted to `.tofu/<stack>/tfplan`, stamped with the commit and time, and a summary (counts per action and resource type) |
+| `plan <stack>` | `init`, provider versions, a plan saved encrypted to `.tofu/<stack>/tfplan`, stamped with the config's store path, the time and the branch, and a summary from `tofu show -json` (counts per action and resource type) |
 | `destroy <stack>` | the same for a destroy of the whole stack |
-| `apply <stack>` | applies exactly the saved plan, then `facts` (after a destroy: removes `facts.json`). Refuses on `main`, with uncommitted `.nix`/`infra/` changes, without a saved plan, with a plan from another commit, or one older than `org.terranix.planMaxAge` (30 min) |
+| `apply <stack>` | applies exactly the saved plan, then `facts` (after a destroy: removes `facts.json`). Refuses on `main`, with uncommitted `.nix`/`infra/` changes, without a saved plan, with a plan of another config (the generated `config.tf.json`, so a docs commit needs no new plan), or one older than `org.terranix.planMaxAge` (30 min) |
+| `up <stack>` | test stacks: plan and apply in one step, then `facts`. Refuses on `main` and with uncommitted changes |
+| `down <stack>` | test stacks: destroy in one step, prove the state empty, then the repo's `teardownChecks`. Allowed on any branch |
 | `teardown-check <stack>` | after a destroy: the state is empty and every `org.terranix.teardownChecks.<stack>` command prints nothing |
 | `facts <stack>` | writes and stages `infra/<stack>/facts.json` |
 | `tofu <stack> <args>` | any other tofu command |
 | `env-check [stack]` | resolves the `.env.schema`, values masked |
 | `state-check` | proves the state bucket works with the repo's key: versioning on, the prefix lists, a second create-only write is refused. Changes nothing lasting. Once per new repo and after a policy change |
 
-A test cycle is `plan`, `apply`, the tests, `destroy`, `apply`,
-`teardown-check`. Provider leftovers are repo knowledge, so the repo
+Each script is one `varlock run`, so one 1Password approval. A test
+cycle is `up`, the tests, `down`: three approvals with the repo's
+provider check (was about nine). `plan`/`destroy` and `apply` stay
+for production stacks, so a person reads the plan before it applies.
+varlock is a Nix package of org-pkgs (`pkgs.varlock`, also
+`org.terranix.varlock` in the shell), one version for the wrappers and
+the shell, no download per run. Provider leftovers are repo knowledge, so the repo
 lists them in `devenv.nix`:
 
 ```nix

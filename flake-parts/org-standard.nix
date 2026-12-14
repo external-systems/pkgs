@@ -24,9 +24,9 @@
       revCount = 7;
     };
     # flakeModules.terranix's builder on a one-resource fixture stack.
-    mkFixture = name: module:
+    mkFixture = name: module: test:
       inputs.self.lib.terranix.mkStack {
-        inherit pkgs name module;
+        inherit pkgs name module test;
         state = {
           backend = "s3";
           bucket = "fixture-tfstate";
@@ -36,16 +36,18 @@
           encryption = true;
         };
         envSchemaDir = "infra";
-        varlockVersion = "1.24.0";
       };
-    stack = mkFixture "fixture" ../flakeModules/terranix/fixture;
+    stack = mkFixture "fixture" ../flakeModules/terranix/fixture false;
+    # The same module as a test stack: the branch lock and up/down.
+    testStack = mkFixture "fixture-test" ../flakeModules/terranix/fixture true;
     # The AWS provider must not fall back to the state backend's
     # AWS_ACCESS_KEY_ID: a stack that leaves it keyless fails to evaluate.
     awsStack = provider:
       (mkFixture "aws" {
-        terraform.required_providers.aws.source = "hashicorp/aws";
-        inherit provider;
-      }).configuration.drvPath;
+          terraform.required_providers.aws.source = "hashicorp/aws";
+          inherit provider;
+        }
+        false).configuration.drvPath;
     awsKeyless = builtins.tryEval (awsStack {aws.region = "eu-central-1";});
     awsKeyed = builtins.tryEval (awsStack {
       aws = {
@@ -69,6 +71,17 @@
       test ${toString (builtins.length (stack.providers pkgs.terraform-providers))} = 1
       ls ${stack.validate} >/dev/null
       ls ${stack.noPreventDestroy} >/dev/null
+      # Wrappers build (shellcheck on tofu-stack.sh and tofu-run.sh) and
+      # carry the settings the shell reads.
+      jq -e '. == {test: false, hasFacts: true}' ${stack.wrapper}/share/terranix/settings.json
+      jq -e '. == {test: true, hasFacts: true}' ${testStack.wrapper}/share/terranix/settings.json
+      test -x ${stack.wrapper}/bin/tofu-fixture
+      # Only a test stack records the branch that applied it.
+      jq -e '.resource | has("terraform_data") | not' $c
+      t=${testStack.configuration}
+      jq -e '.resource.terraform_data.test_branch.input == "''${var.test_branch}"' $t
+      jq -e '.variable.test_branch.default == ""' $t
+      ls ${testStack.validate} >/dev/null
       test ${lib.boolToString awsKeyless.success} = false
       test ${lib.boolToString awsKeyed.success} = true
       touch $out

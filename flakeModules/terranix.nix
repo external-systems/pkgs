@@ -11,8 +11,10 @@
 #                                 repo's own key (infra.state.backend = "s3")
 #   legacyPackages.infra.<stack>  configuration, tofu and providers, for
 #                                 inspection (nix build .#infra.<stack>.configuration)
-# The shell side (plan, apply, facts, tofu, env-check, state-check,
-# and the apply gates) is the devenv module org-pkgs/devenv/terranix.
+# The verbs and the apply gates live in the tofu-<stack> wrapper
+# (./terranix/tofu-stack.sh); the shell scripts (plan, destroy, apply,
+# up, down, teardown-check, facts, tofu, env-check, state-check) are the
+# devenv module org-pkgs/devenv/terranix.
 #
 # A stack is a terranix module. It gets the module args `stack` (its
 # name) and `infra.extraArgs`/its own `extraArgs`, plus the state module
@@ -82,7 +84,9 @@ in {
               A test stack: brought up and torn down whole (agents may
               apply and destroy it; the repo's AGENTS.md says so). Its
               check `tofu-test-stack-<stack>` fails when any resource has
-              lifecycle.prevent_destroy, and the shell marks its plans.
+              lifecycle.prevent_destroy; it gets `up`/`down`, and it
+              records the branch that applied it (terraform_data.test_branch)
+              so another branch's plan is refused.
             '';
           };
         };
@@ -129,12 +133,6 @@ in {
         description = "Encrypt state and plans (enforced), passphrase TF_VAR_state_passphrase.";
       };
     };
-
-    varlockVersion = mkOption {
-      type = types.str;
-      default = "1.24.0";
-      description = "varlock release every run uses (bunx). Keep in step with org-pkgs/devenv/terranix.";
-    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -146,7 +144,7 @@ in {
           inherit pkgs name;
           inherit (s) providers extraModules;
           inherit state;
-          inherit (cfg) varlockVersion;
+          inherit (s) test;
           module = "${root}/${name}";
           extraArgs = cfg.extraArgs // s.extraArgs;
           envSchemaDir =
@@ -178,8 +176,8 @@ in {
         // lib.mapAttrs' (name: s: lib.nameValuePair "tofu-test-stack-${name}" s.noPreventDestroy)
         (lib.filterAttrs (name: _: cfg.stacks.${name}.test) stacks);
 
-      # settings: what the shell (org-pkgs/devenv/terranix) reads.
-      legacyPackages.infra = lib.mapAttrs (name: s: s // {settings = {inherit (cfg.stacks.${name}) test;};}) stacks;
+      # Inspection: configuration, tofu, providers, settings, wrapper.
+      legacyPackages.infra = stacks;
     };
   };
 }

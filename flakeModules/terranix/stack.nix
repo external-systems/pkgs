@@ -7,10 +7,12 @@
 #   providers      the provider plugins, inferred from the stack's
 #                  terraform.required_providers unless given
 #   tofu           OpenTofu with exactly those plugins
-#   wrapper        `tofu-<name>`: from the repo root, links the config
-#                  into .tofu/<name>, enters it and runs tofu inside
-#                  `varlock run` (credentials from 1Password, for this
-#                  one command, redacted from the output)
+#   wrapper        `tofu-<name>` (./tofu-stack.sh): the gates, then one
+#                  `varlock run` per verb (credentials from 1Password,
+#                  one approval, redacted from the output) of the runner
+#                  (./tofu-run.sh): --plan, --destroy, --apply, --up,
+#                  --down, --facts, or any tofu command. Also
+#                  share/terranix/settings.json, what the shell reads
 #   validate       offline `tofu validate` (a check)
 #   noPreventDestroy  check: no resource has lifecycle.prevent_destroy
 #                  (flakeModules.terranix runs it on test stacks)
@@ -24,13 +26,25 @@
   state,
   # Where varlock finds the .env.schema, relative to the repo root.
   envSchemaDir,
-  varlockVersion,
+  # A test stack (infra.stacks.<name>.test): up/down, the branch lock.
+  test ? false,
   extraArgs ? {},
   extraModules ? [],
   # null: infer from required_providers. Else p: [ p.<ns>_<name> ... ].
   providers ? null,
 }: let
   inherit (pkgs) lib;
+
+  # A test stack remembers the branch that applied it; the runner refuses
+  # another branch's plan, which would change those objects.
+  testBranch = {
+    variable.test_branch = {
+      type = "string";
+      default = "";
+      description = "The branch applying this test stack (set by tofu-<stack>).";
+    };
+    resource.terraform_data.test_branch.input = "\${var.test_branch}";
+  };
 
   evaluated = terranix.lib.terranixConfiguration {
     inherit pkgs;
@@ -40,6 +54,7 @@
         (import ./state.nix {inherit state name;})
         ./facts.nix
       ]
+      ++ lib.optional test testBranch
       ++ extraModules;
     extraArgs = extraArgs // {stack = name;};
   };
@@ -74,28 +89,47 @@
     else providers
   );
 
-  workdir = ".tofu/${name}";
+  varlock = pkgs.callPackage ../../pkgs/varlock/package.nix {};
+  hasFacts = evaluated.config.output ? facts;
+  settings = {inherit test hasFacts;};
+
+  runner = pkgs.writeShellApplication {
+    name = "tofu-${name}-run";
+    runtimeInputs = [tofu pkgs.jq pkgs.coreutils];
+    runtimeEnv = {
+      STACK = name;
+      TEST = lib.boolToString test;
+      HAS_FACTS = lib.boolToString hasFacts;
+    };
+    text = builtins.readFile ./tofu-run.sh;
+  };
 in {
-  inherit configuration tofu;
+  inherit configuration tofu settings;
   providers =
     if providers == null
     then inferred
     else providers;
 
-  wrapper = pkgs.writeShellApplication {
+  wrapper = pkgs.symlinkJoin {
     name = "tofu-${name}";
-    runtimeInputs = [tofu pkgs.bun pkgs.git];
-    text = ''
-      root="$(git rev-parse --show-toplevel)"
-      mkdir -p "$root/${workdir}"
-      ln -sf ${configuration} "$root/${workdir}/config.tf.json"
-      cd "$root/${workdir}"
-      # NixOS: the 1Password app only talks to the setgid op wrapper.
-      if [ -x /run/wrappers/bin/op ]; then
-        export PATH="/run/wrappers/bin:$PATH"
-      fi
-      exec bunx varlock@${varlockVersion} run --path "$root/${envSchemaDir}/" -- tofu "$@"
-    '';
+    meta.mainProgram = "tofu-${name}";
+    paths = [
+      (pkgs.writeShellApplication {
+        name = "tofu-${name}";
+        runtimeInputs = [pkgs.git pkgs.coreutils pkgs.gnused];
+        runtimeEnv = {
+          STACK = name;
+          CONFIG = "${configuration}";
+          TEST = lib.boolToString test;
+          HAS_FACTS = lib.boolToString hasFacts;
+          ENV_SCHEMA_DIR = envSchemaDir;
+          RUNNER = "${runner}/bin/tofu-${name}-run";
+          VARLOCK = "${varlock}/bin/varlock";
+        };
+        text = builtins.readFile ./tofu-stack.sh;
+      })
+      (pkgs.writeTextDir "share/terranix/settings.json" (builtins.toJSON settings))
+    ];
   };
 
   # Provider schemas come from the Nix-built plugins, so this needs no

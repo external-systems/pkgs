@@ -8,4 +8,5 @@ final: _prev: {
   hcloud-ip = final.callPackage ../pkgs/hcloud-ip/package.nix {};
   kubernetes-mcp-server = final.callPackage ../pkgs/kubernetes-mcp-server/package.nix {};
   longhornctl = final.callPackage ../pkgs/longhornctl/package.nix {};
+  varlock = final.callPackage ../pkgs/varlock/package.nix {};
 }

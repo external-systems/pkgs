@@ -2,24 +2,26 @@
 # terranix stacks (infra/<stack>/default.nix, flakeModules.terranix):
 #   imports: [org-pkgs/devenv, org-pkgs/devenv/terranix]
 #
-#   plan <stack> [args]   init, then plan saved (encrypted) to .tofu/<stack>/tfplan,
-#                         stamped with the commit and time, and a summary
-#   destroy <stack>       plan the destroy of the whole stack (then `apply`)
-#   apply <stack>         apply exactly that saved plan,
-#                         then `facts` (or, after a destroy, drop facts.json)
+#   plan <stack> [args]    init, plan saved (encrypted) to .tofu/<stack>/tfplan,
+#                          provider versions and a summary
+#   destroy <stack>        plan the destroy of the whole stack (then `apply`)
+#   apply <stack>          apply exactly that saved plan, then write (or,
+#                          after a destroy, drop) facts.json
+#   up <stack>             test stacks: plan and apply in one step
+#   down <stack>           test stacks: destroy in one step, then teardown-check
 #   teardown-check <stack> prove a destroyed stack left nothing: empty
-#                         state plus the repo's org.terranix.teardownChecks
-#   facts <stack>         write and stage infra/<stack>/facts.json (if the
-#                         stack has a `facts` output)
-#   tofu <stack> <args>   any other tofu command on the stack
-#   env-check [stack]     resolve the stack's .env.schema, values masked
-#   state-check           prove the state bucket works with this repo's key
+#                          state plus the repo's org.terranix.teardownChecks
+#   facts <stack>          write and stage infra/<stack>/facts.json
+#   tofu <stack> <args>    any other tofu command on the stack
+#   env-check [stack]      resolve the stack's .env.schema, values masked
+#   state-check            prove the state bucket works with this repo's key
 #
-# Every run reads its credentials from 1Password through varlock inside
-# the flake's tofu-<stack> wrapper: the shell itself never holds a
-# secret. apply refuses on main, with uncommitted .nix changes, and with
-# a plan made at another commit or older than planMaxAge, so what is
-# applied is what was reviewed on a PR branch, freshly planned.
+# Each verb is one call of the flake's tofu-<stack> wrapper, which runs
+# the gates first and then one `varlock run` (one 1Password approval):
+# the shell itself never holds a secret. apply refuses on main, with
+# uncommitted .nix changes, and with a plan of another config or older
+# than planMaxAge, so what is applied is what was reviewed on a PR
+# branch, freshly planned.
 {
   config,
   lib,
@@ -27,12 +29,11 @@
   ...
 }: let
   cfg = config.org.terranix;
-  inherit (pkgs.stdenv.hostPlatform) system;
-  varlock = "bunx varlock@${cfg.varlockVersion}";
+  varlock = "${cfg.varlock}/bin/varlock";
   op = ''if [ -x /run/wrappers/bin/op ]; then export PATH="/run/wrappers/bin:$PATH"; fi'';
 
-  # Parses <stack>, builds its wrapper once, leaves $stack, $tofu and
-  # the remaining args.
+  # Parses <stack> and builds its wrapper once: $stack, $tofu, the
+  # remaining args.
   stack = usage: ''
     cd "$DEVENV_ROOT"
     stack="''${1:?usage: ${usage}}"
@@ -42,49 +43,42 @@
       exit 1
     fi
     tofu="$(nix build --no-link --print-out-paths ".#tofu-$stack")/bin/tofu-$stack"
-    meta=".tofu/$stack/tfplan.meta"
+    export TERRANIX_PLAN_MAX_AGE=${toString cfg.planMaxAge}
   '';
 
-  isTest = ''[ "$(nix eval --json ".#legacyPackages.${system}.infra.$stack.settings.test" 2>/dev/null)" = true ]'';
+  # The repo's provider checks for $stack; sets left=1 on a leftover.
+  providerChecks = lib.concatStrings (lib.mapAttrsToList (stackName: checks: ''
+      if [ "$stack" = ${lib.escapeShellArg stackName} ]; then
+        ${lib.concatStrings (lib.mapAttrsToList (check: cmd: ''
+          found="$( (${cmd}) 2>&1 | grep -v '^\s*$' || true)"
+          if [ -n "$found" ]; then
+            echo ${lib.escapeShellArg "${check}: left"} >&2
+            echo "$found" | sed 's/^/  /' >&2
+            left=1
+          else
+            echo ${lib.escapeShellArg "${check}: none"}
+          fi
+        '')
+        checks)}
+      fi
+    '')
+    cfg.teardownChecks);
 
-  # Counts per action and resource type from a plan's text (no second
-  # tofu run, so no second 1Password approval).
-  summary = ''
-    sed 's/\x1b\[[0-9;]*m//g' "$out" |
-      sed -nE 's/^ *# ([a-z0-9_]+)\.[^ ]+ (will be|must be) (created|destroyed|updated in-place|replaced|read during apply).*/\3 \1/p' |
-      sort | uniq -c | sed 's/^/  /'
-    sed 's/\x1b\[[0-9;]*m//g' "$out" | grep -E '^(Plan:|No changes)' | sed 's/^/  /' || true
+  verdict = ''
+    if [ "$left" = 0 ]; then echo "teardown-check $stack: clean"; else echo "teardown-check $stack: something is left" >&2; exit 1; fi
   '';
 
-  plan = mode: ''
-    ${stack "plan <stack>"}
-    out="$(mktemp)"
-    trap 'rm -f "$out"' EXIT
-    rm -f "$meta"
-    "$tofu" init -input=false >/dev/null
-    set +e
-    "$tofu" plan -out=tfplan ${
-      if mode == "destroy"
-      then "-destroy "
-      else ""
-    }"$@" | tee "$out"
-    rc="''${PIPESTATUS[0]}"
-    set -e
-    [ "$rc" = 0 ] || exit "$rc"
-    mode=${mode}
-    case " $* " in *" -destroy "*) mode=destroy ;; esac
-    printf 'commit=%s\ntime=%s\nmode=%s\n' "$(git rev-parse HEAD)" "$(date +%s)" "$mode" > "$meta"
-    echo
-    echo "== $stack: $mode plan at $(git rev-parse --short HEAD)$(if ${isTest}; then echo ' (test stack)'; fi)"
-    ${summary}
-    echo "apply within ${toString cfg.planMaxAge}s and at this commit: apply $stack"
+  verb = usage: flag: ''
+    ${stack usage}
+    exec "$tofu" ${flag} "$@"
   '';
 in {
   options.org.terranix = {
-    varlockVersion = lib.mkOption {
-      type = lib.types.str;
-      default = "1.24.0";
-      description = "varlock release for env-check and state-check. Keep in step with the flake's infra.varlockVersion.";
+    varlock = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.callPackage ../../pkgs/varlock/package.nix {};
+      defaultText = lib.literalMD "org-pkgs' `varlock`, the one the tofu wrappers use";
+      description = "varlock for env-check, state-check and a repo's own wrappers (provider CLIs).";
     };
     planMaxAge = lib.mkOption {
       type = lib.types.ints.positive;
@@ -96,69 +90,47 @@ in {
       default = {};
       example = lib.literalExpression ''{clan-test.servers = "hcloud server list -o noheader -l stack=clan-test";}'';
       description = ''
-        Per stack, named shell commands `teardown-check <stack>` runs
-        after a destroy, in the repo root. Each must print nothing (blank
-        lines aside): what it prints is something the destroy left.
-        They run in the devenv shell, so the repo's credential wrappers
-        (e.g. hcloud through varlock) work.
+        Per stack, named shell commands `teardown-check <stack>` and
+        `down <stack>` run after a destroy, in the repo root. Each must
+        print nothing (blank lines aside): what it prints is something
+        the destroy left. They run in the devenv shell, so the repo's
+        credential wrappers (e.g. hcloud through varlock) work.
       '';
     };
   };
 
   config = {
-    packages = [pkgs.bun pkgs.jq];
+    packages = [cfg.varlock pkgs.jq];
 
     scripts = {
       plan = {
         description = "plan <stack> [tofu args]: preview the changes and save them (encrypted) for apply";
-        exec = plan "apply";
+        exec = verb "plan <stack>" "--plan";
       };
 
       destroy = {
         description = "destroy <stack>: plan the destroy of the whole stack, saved for `apply <stack>`";
-        exec = plan "destroy";
+        exec = verb "destroy <stack>" "--destroy";
       };
 
       apply = {
         description = "apply <stack>: apply the plan saved by `plan`/`destroy`, then write (or drop) its facts";
+        exec = verb "apply <stack>" "--apply";
+      };
+
+      up = {
+        description = "up <stack>: test stacks only: plan and apply in one step (one 1Password approval)";
+        exec = verb "up <stack>" "--up";
+      };
+
+      down = {
+        description = "down <stack>: test stacks only: destroy in one step, then the teardown check";
         exec = ''
-          ${stack "apply <stack>"}
-          if [ "$(git branch --show-current)" = main ]; then
-            echo "apply refuses on main: apply from the PR branch, commit facts.json there, then merge" >&2
-            exit 1
-          fi
-          if ! git diff --quiet HEAD -- '*.nix' 'infra/**' ':!infra/*/facts.json'; then
-            echo "apply refuses with uncommitted changes to .nix or infra/ files: commit what was reviewed, then plan again" >&2
-            exit 1
-          fi
-          if [ ! -f ".tofu/$stack/tfplan" ] || [ ! -f "$meta" ]; then
-            echo "no saved plan: run 'plan $stack' (or 'destroy $stack') and read it first" >&2
-            exit 1
-          fi
-          planned="$(sed -n 's/^commit=//p' "$meta")"
-          at="$(sed -n 's/^time=//p' "$meta")"
-          mode="$(sed -n 's/^mode=//p' "$meta")"
-          if [ "$planned" != "$(git rev-parse HEAD)" ]; then
-            echo "apply refuses: the plan was made at $(git rev-parse --short "$planned" 2>/dev/null || echo "$planned"), HEAD is $(git rev-parse --short HEAD); plan again" >&2
-            exit 1
-          fi
-          age=$(( $(date +%s) - at ))
-          if [ "$age" -gt ${toString cfg.planMaxAge} ]; then
-            echo "apply refuses: the plan is ''${age}s old (max ${toString cfg.planMaxAge}s); plan again" >&2
-            exit 1
-          fi
-          "$tofu" apply tfplan
-          rm -f ".tofu/$stack/tfplan" "$meta"
-          if [ "$mode" = destroy ]; then
-            if [ -e "infra/$stack/facts.json" ]; then
-              git rm -q --cached --ignore-unmatch "infra/$stack/facts.json"
-              rm -f "infra/$stack/facts.json"
-              echo "infra/$stack/facts.json removed (the stack is destroyed); commit that if this branch merges"
-            fi
-            echo "next: teardown-check $stack"
-          else
-            facts "$stack"
-          fi
+          ${stack "down <stack>"}
+          "$tofu" --down
+          left=0
+          ${providerChecks}
+          ${verdict}
         '';
       };
 
@@ -175,49 +147,19 @@ in {
           else
             echo "state: empty"
           fi
-          ${lib.concatStrings (lib.mapAttrsToList (stackName: checks: ''
-              if [ "$stack" = ${lib.escapeShellArg stackName} ]; then
-                ${lib.concatStrings (lib.mapAttrsToList (check: cmd: ''
-                  found="$( (${cmd}) 2>&1 | grep -v '^\s*$' || true)"
-                  if [ -n "$found" ]; then
-                    echo ${lib.escapeShellArg "${check}: left"} >&2
-                    echo "$found" | sed 's/^/  /' >&2
-                    left=1
-                  else
-                    echo ${lib.escapeShellArg "${check}: none"}
-                  fi
-                '')
-                checks)}
-              fi
-            '')
-            cfg.teardownChecks)}
-          if [ "$left" = 0 ]; then echo "teardown-check $stack: clean"; else echo "teardown-check $stack: something is left" >&2; exit 1; fi
+          ${providerChecks}
+          ${verdict}
         '';
       };
 
       facts = {
         description = "facts <stack>: write and stage infra/<stack>/facts.json from the stack's `facts` output";
-        exec = ''
-          ${stack "facts <stack>"}
-          tmp="$(mktemp)"
-          trap 'rm -f "$tmp"' EXIT
-          "$tofu" output -json > "$tmp"
-          if ! jq -e 'has("facts")' "$tmp" >/dev/null; then
-            echo "stack $stack has no facts output: nothing to write"
-            exit 0
-          fi
-          jq -S '.facts.value' "$tmp" > "infra/$stack/facts.json"
-          git add "infra/$stack/facts.json"
-          echo "infra/$stack/facts.json written and staged: commit it on this branch"
-        '';
+        exec = verb "facts <stack>" "--facts";
       };
 
       tofu = {
         description = "tofu <stack> <args>: any other OpenTofu command on a stack, with its credentials";
-        exec = ''
-          ${stack "tofu <stack> <args>"}
-          exec "$tofu" "$@"
-        '';
+        exec = verb "tofu <stack> <args>" "";
       };
 
       env-check = {
