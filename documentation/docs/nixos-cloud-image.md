@@ -97,6 +97,8 @@ A server keeps running when its image is deleted.
 
 Select the newest image by label, per architecture:
 
+In a stack of the org module, `infra.hcloud.orgImage = true;` does this for every server and architecture, and `image-upload <stack>` builds and uploads the image with the stack's token ([Terranix](terranix.md)). By hand it is:
+
 ```nix
 {
   data.hcloud_image.nixos-x86 = {
