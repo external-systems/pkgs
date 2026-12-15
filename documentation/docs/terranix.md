@@ -194,7 +194,7 @@ imports:
 | `plan-all` | `plan` for every stack, in dependency order, one approval each; stops at the first failure |
 | `up-all`, `down-all` | every test stack: `up` in dependency order; `down` in reverse, trying every stack even after a failure |
 | `env-check [stack]` | resolves the `.env.schema`, values masked |
-| `state-check` | proves the state bucket works with the repo's key: versioning on, the prefix lists, a second create-only write is refused. Changes nothing lasting. Once per new repo and after a policy change |
+| `state-check [stack]` | proves the state bucket works with the repo's key, or for a stack with its environment's key under `<prefix>/<environment>`: versioning on, the prefix lists, a second create-only write is refused. Changes nothing lasting. Once per new repo and after a policy change |
 
 Each script is one `varlock run`, so one 1Password approval. A test
 cycle is `up`, the tests, `down`: two approvals (was about nine).

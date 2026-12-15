@@ -19,7 +19,8 @@
 #   up-all, down-all       every test stack: up in dependency order,
 #                          down in reverse
 #   env-check [stack]      resolve the stack's .env.schema, values masked
-#   state-check            prove the state bucket works with this repo's key
+#   state-check [stack]    prove the state bucket works with the repo's key,
+#                          or for a stack with its environment's key
 #
 # Each verb is one call of the flake's tofu-<stack> wrapper, which runs
 # the gates first and then one `varlock run` (one 1Password approval,
@@ -178,12 +179,23 @@ in {
       };
 
       state-check = {
-        description = "state-check: prove the state bucket's versioning, this repo's prefix and the lock, with the repo's own key (changes nothing lasting)";
+        description = "state-check [stack]: prove the state bucket's versioning, the prefix and the lock, with the repo's own key or, for a stack, its environment's key (changes nothing lasting)";
         exec = ''
           cd "$DEVENV_ROOT"
           ${op}
           checker="$(nix build --no-link --print-out-paths .#state-check)/bin/state-check"
-          ${varlock} run --path infra/ -- "$checker"
+          dir=infra
+          environment=""
+          if [ -n "''${1:-}" ]; then
+            if [ ! -f "infra/$1/default.nix" ]; then
+              echo "no stack infra/$1" >&2
+              exit 1
+            fi
+            if [ -f "infra/$1/.env.schema" ]; then dir="infra/$1"; fi
+            system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+            environment="$(nix eval --raw ".#legacyPackages.$system.infra.$1.settings.environment" --apply 'e: if e == null then "" else e')"
+          fi
+          ${varlock} run --path "$dir/" -- "$checker" "$environment"
         '';
       };
     };
