@@ -14,6 +14,7 @@
         {"VM tests" = "vm-tests.md";}
         {Python = "python.md";}
         {Terranix = "terranix.md";}
+        {"NixOS image for Hetzner Cloud" = "nixos-cloud-image.md";}
       ];
     };
   };
