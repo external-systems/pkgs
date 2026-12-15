@@ -36,6 +36,11 @@
   envSchemaDir,
   # A test stack (infra.stacks.<name>.test): up/down, the branch lock.
   test ? false,
+  # The stack's environment (test, prod, ...): its state lives under
+  # <prefix>/<environment>/. null: directly under the prefix.
+  environment ? null,
+  # The stacks to apply before this one (and destroy after it).
+  dependsOn ? [],
   # Named shell commands that must print nothing after a destroy (what
   # they print is a leftover), on top of the provider modules' own. They run in the repo root inside the
   # stack's `varlock run`, so provider tokens are set: no extra approval.
@@ -63,11 +68,12 @@
     modules =
       [
         module
-        (import ./state.nix {inherit state name;})
+        (import ./state.nix {inherit state name environment;})
         ./facts.nix
         # The org provider modules: off until a stack enables them.
         ./providers/common.nix
         ./providers/hcloud.nix
+        ./providers/aws.nix
         ./providers/cloudflare-dns.nix
       ]
       ++ lib.optional test testBranch
@@ -80,7 +86,10 @@
         infra = null;
       }
       // extraArgs
-      // {stack = name;};
+      // {
+        stack = name;
+        inherit test;
+      };
   };
 
   # The state backend reads AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY,
@@ -114,8 +123,11 @@
   );
 
   varlock = pkgs.callPackage ../../pkgs/varlock/package.nix {};
-  hasFacts = evaluated.config.output ? facts;
-  settings = {inherit test hasFacts;};
+  hasFacts = (evaluated.config.output or {}) ? facts;
+  settings = {
+    inherit test hasFacts environment dependsOn;
+    cli = lib.attrNames cli;
+  };
 
   # The provider modules' checks and CLIs (providers/common.nix, via
   # terranix's out-of-band _meta).
@@ -189,6 +201,7 @@ in {
           HAS_FACTS = lib.boolToString hasFacts;
           ENV_SCHEMA_DIR = envSchemaDir;
           RUNNER = "${runner}/bin/tofu-${name}-run";
+          CLI_NAMES = lib.concatStringsSep " " (lib.attrNames cli);
           VARLOCK = "${varlock}/bin/varlock";
         };
         text = builtins.readFile ./tofu-stack.sh;

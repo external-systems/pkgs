@@ -27,6 +27,11 @@
     mkFixture = name: module: test: teardownChecks:
       inputs.self.lib.terranix.mkStack {
         inherit pkgs name module test teardownChecks;
+        # Only the test stack has an environment.
+        environment =
+          if test
+          then "test"
+          else null;
         state = {
           backend = "s3";
           bucket = "fixture-tfstate";
@@ -76,24 +81,30 @@
       inherit lib fleet;
       root = "${fixtureFleet}/infra";
     };
-    fleetStack = tl.mkStack {
-      inherit pkgs;
-      name = "fleet-test";
-      module = "${fixtureFleet}/infra/fleet-test";
-      state = {
-        backend = null;
-        bucket = null;
-        region = null;
-        prefix = null;
-        endpoint = null;
-        encryption = true;
-      };
-      envSchemaDir = "infra";
-      extraArgs = {
-        inherit fleet;
-        infra = join;
-      };
+    localState = {
+      backend = null;
+      bucket = null;
+      region = null;
+      prefix = null;
+      endpoint = null;
+      encryption = true;
     };
+    fleetStackOf = name: test:
+      tl.mkStack {
+        inherit pkgs name test;
+        module = "${fixtureFleet}/infra/${name}";
+        state = localState;
+        envSchemaDir = "infra";
+        dependsOn = (join.ofStack name).needs;
+        extraArgs = {
+          inherit fleet;
+          infra = join;
+        };
+      };
+    fleetStack = fleetStackOf "fleet-test" true;
+    addressStack = fleetStackOf "prod-addresses" false;
+    serverStack = fleetStackOf "prod-servers" false;
+    awsFleetStack = fleetStackOf "aws-test" true;
     # DNS without a zone fails with the module's own message.
     noZone =
       builtins.tryEval
@@ -142,12 +153,14 @@
       ls ${stack.noPreventDestroy} >/dev/null
       # Wrappers build (shellcheck on tofu-stack.sh and tofu-run.sh) and
       # carry the settings the shell reads.
-      jq -e '. == {test: false, hasFacts: true}' ${stack.wrapper}/share/terranix/settings.json
-      jq -e '. == {test: true, hasFacts: true}' ${testStack.wrapper}/share/terranix/settings.json
+      jq -e '. == {test: false, hasFacts: true, environment: null, dependsOn: [], cli: []}' ${stack.wrapper}/share/terranix/settings.json
+      jq -e '.test == true and .environment == "test"' ${testStack.wrapper}/share/terranix/settings.json
       test -x ${stack.wrapper}/bin/tofu-fixture
       # Only a test stack records the branch that applied it.
       jq -e '.resource | has("terraform_data") | not' $c
       t=${testStack.configuration}
+      jq -e '.terraform.backend.s3.key == "fixture-repo/test/fixture-test/terraform.tfstate"' $t
+      jq -e '.terraform.backend.s3.workspace_key_prefix == "fixture-repo/test/env:"' $t
       jq -e '.resource.terraform_data.test_branch.input == "''${var.test_branch}"' $t
       jq -e '.variable.test_branch.default == ""' $t
       ls ${testStack.validate} >/dev/null
@@ -157,28 +170,76 @@
       grep -qx 'clean: none' out
       grep -qx 'leftover: left' err
       grep -qx '  a-server' err
-      # Fleet: the join, the hcloud and Cloudflare modules, their checks.
+      # Fleet: the join over four stacks, no errors; facts are missing
+      # only where no facts.json exists yet.
       test ${toString (builtins.length join.errors)} = 0
-      test ${lib.escapeShellArg (toString join.missing)} = "machines.fx-w0"
+      test ${lib.escapeShellArg (toString join.missing)} = "machines.fx-a0 machines.fx-a1 machines.fx-w0"
+      test ${lib.escapeShellArg (toString (join.ofStack "prod-servers").needs)} = prod-addresses
+      test ${lib.escapeShellArg join.machines.fx-p0.facts.ipv4} = 192.0.2.20
+
+      # One lifecycle on hcloud: servers with assigned addresses, the
+      # org image per architecture, facts without ids.
       f=${fleetStack.configuration}
       jq -e '.resource.hcloud_server["fx-m0"].labels == {clan: "fixture", stack: "fleet-test", role: "server"}' $f
-      jq -e '.resource.hcloud_server["fx-w0"].public_net.ipv4_enabled == false' $f
+      jq -e '.resource.hcloud_server["fx-w0"].public_net == {ipv4_enabled: false, ipv6_enabled: true}' $f
+      jq -e '.resource.hcloud_server["fx-w0"].image == "''${data.hcloud_image.nixos-aarch64.id}"' $f
+      jq -e '.data.hcloud_image["nixos-aarch64"] == {with_selector: "org-image=nixos", with_architecture: "arm", most_recent: true}' $f
+      jq -e '.resource | has("hcloud_primary_ip") | not' $f
       jq -e '[.resource.hcloud_firewall.nodes.rule[].description] == ["ICMP and ICMPv6 (NDP, PMTU)", "SSH from the admins", "WireGuard", "public TCP"]' $f
       jq -e '.resource.hcloud_firewall["fx-m0"].rule[0].port == "3478"' $f
       jq -e '.resource.hcloud_firewall | has("fx-w0") | not' $f
       jq -e '.resource.cloudflare_dns_record | keys == ["fx-m0-a", "fx-m0-aaaa", "fx-w0-aaaa", "www-a", "www-aaaa"]' $f
       jq -e '.resource.cloudflare_dns_record["www-a"].name == "www.infra.example.org"' $f
-      jq -e '.resource.hcloud_floating_ip.edge.type == "ipv6"' $f
-      jq -e '.output.facts.value.machines["fx-w0"] | has("ipv4") | not' $f
+      jq -e '.resource.hcloud_floating_ip.edge | .type == "ipv6" and (.lifecycle | has("prevent_destroy") | not)' $f
+      jq -e '.output.facts.value.machines["fx-w0"] | (has("ipv4") or has("providerId")) | not' $f
+      jq -e '.output.facts.value.machines | keys == ["fx-m0", "fx-w0"]' $f
       jq -e '.output.facts.value.entries.edge.prefix == "''${hcloud_floating_ip.edge.ip_network}"' $f
       jq -e 'has("infra") | not' $f
-      ls ${fleetStack.validate} >/dev/null
+      ls ${fleetStack.validate} ${fleetStack.noPreventDestroy} >/dev/null
       grep -q 'hcloud server list -o noheader -l stack=fleet-test' ${fleetStack.teardownChecks}
-      grep -q 'grep -F .\{0,1\}.infra.example.org' ${fleetStack.teardownChecks}
+      # The DNS check names only this stack's records.
+      grep -q "(fx-m0|fx-w0|www)" ${fleetStack.teardownChecks}
       test ${toString (builtins.length (fleetStack.providers pkgs.terraform-providers))} = 2
       test -x ${fleetStack.wrapper}/bin/tofu-fleet-test
+      jq -e '.cli == ["flarectl", "hcloud"] and .dependsOn == []' ${fleetStack.wrapper}/share/terranix/settings.json
       grep -q "hcloud) exec /nix/store/.*-hcloud-.*/bin/hcloud \"\$@\"" ${fleetStack.cli}
       grep -q "flarectl) exec /nix/store/.*/bin/env CF_API_TOKEN=" ${fleetStack.cli}
+
+      # Two lifecycles: the address stack keeps protected primary IPs,
+      # their names and the facts; it has no server, key or firewall.
+      a=${addressStack.configuration}
+      jq -e '.resource.hcloud_primary_ip | keys == ["fx-p0-v4", "fx-p0-v6"]' $a
+      jq -e '.resource.hcloud_primary_ip["fx-p0-v6"] | .auto_delete == false and .lifecycle.prevent_destroy == true and .location == "fsn1"' $a
+      jq -e '.resource.hcloud_floating_ip.front.lifecycle.prevent_destroy == true' $a
+      jq -e '.resource | (has("hcloud_server") or has("hcloud_ssh_key") or has("hcloud_firewall")) | not' $a
+      jq -e '.variable | has("admin_cidrs") | not' $a
+      jq -e '.output.facts.value.machines["fx-p0"].ipv6 == "''${cidrhost(hcloud_primary_ip.fx-p0-v6.ip_network, 1)}"' $a
+      jq -e '.resource.cloudflare_dns_record | keys == ["fx-p0-a", "fx-p0-aaaa"]' $a
+      ls ${addressStack.validate} >/dev/null
+      # The server stack attaches them by name and has no facts.
+      v=${serverStack.configuration}
+      jq -e '.resource.hcloud_server["fx-p0"].public_net.ipv4 == "''${data.hcloud_primary_ip.fx-p0-v4.id}"' $v
+      jq -e '.data.hcloud_primary_ip["fx-p0-v6"].name == "fx-p0-v6"' $v
+      jq -e 'has("output") | not' $v
+      jq -e '.dependsOn == ["prod-addresses"] and .hasFacts == false' ${serverStack.wrapper}/share/terranix/settings.json
+      ls ${serverStack.validate} >/dev/null
+
+      # AWS: spot instances on the NixOS AMI, its own key, facts
+      # without a prefix.
+      w=${awsFleetStack.configuration}
+      jq -e '.provider.aws | .region == "eu-west-3" and .access_key == "''${var.aws_access_key_id}"' $w
+      jq -e '.resource.aws_subnet | keys == ["eu-west-3a", "eu-west-3b"]' $w
+      jq -e '.resource.aws_instance["fx-a0"] | .instance_market_options.market_type == "spot" and .associate_public_ip_address == true and .credit_specification.cpu_credits == "standard" and .tags.role == "agent"' $w
+      jq -e '.resource.aws_instance["fx-a1"].associate_public_ip_address == false' $w
+      jq -e '.data.aws_ami["nixos-aarch64"].filter[1].values == ["arm64"]' $w
+      jq -e '[.resource.aws_security_group.nodes.ingress[].description] == ["ICMP (PMTU)", "ICMPv6 (NDP, PMTU)", "SSH from the admins", "WireGuard"]' $w
+      jq -e '.resource.aws_security_group.nodes.ingress[3] | .from_port == 10000 and .to_port == 29999' $w
+      jq -e '.resource.aws_security_group["fx-a0"].ingress[0].from_port == 8443' $w
+      jq -e '.output.facts.value.machines["fx-a1"] | (has("ipv4") or has("ipv6Prefix")) | not' $w
+      jq -e '.output.facts.value.machines["fx-a0"].location == "eu-west-3b"' $w
+      ls ${awsFleetStack.validate} >/dev/null
+      grep -q 'describe-instances --filters Name=tag:stack,Values=aws-test' ${awsFleetStack.teardownChecks}
+      jq -e '.cli == ["aws", "flarectl"]' ${awsFleetStack.wrapper}/share/terranix/settings.json
       test ${lib.boolToString noZone.success} = false
       test ${lib.boolToString awsKeyless.success} = false
       test ${lib.boolToString awsKeyed.success} = true

@@ -48,6 +48,13 @@
         };
     };
 
+  records =
+    lib.attrNames addresses
+    ++ lib.attrNames (lib.filterAttrs (_: machine: addresses ? ${machine}) dns.aliases);
+  # The stack's own names, as one grep pattern: another stack's records
+  # under the same domain are not this stack's leftovers.
+  ownNames = "(^|[^a-z0-9-])(${lib.concatStringsSep "|" records})${lib.escapeRegex ".${domain}"}";
+
   flarectl = "${pkgs.flarectl}/bin/flarectl";
 in {
   options.infra.dns.cloudflare = {
@@ -82,9 +89,9 @@ in {
       // lib.concatMapAttrs recordsFor (lib.filterAttrs (_: machine: addresses ? ${machine}) dns.aliases);
 
     infra = {
-      # Any record left under the stack's domain. flarectl reads
+      # A record of one of this stack's names. flarectl reads
       # CF_API_TOKEN, the provider CLOUDFLARE_API_TOKEN.
-      teardownChecks.dns = ''CF_API_TOKEN="$CLOUDFLARE_API_TOKEN" ${flarectl} dns list --zone ${lib.escapeShellArg dns.zone} | grep -F ${lib.escapeShellArg ".${domain}"} || true'';
+      teardownChecks.dns = ''CF_API_TOKEN="$CLOUDFLARE_API_TOKEN" ${flarectl} dns list --zone ${lib.escapeShellArg dns.zone} | grep -E ${lib.escapeShellArg ownNames} || true'';
       cli.flarectl = ''${pkgs.coreutils}/bin/env CF_API_TOKEN="$CLOUDFLARE_API_TOKEN" ${flarectl}'';
     };
   };

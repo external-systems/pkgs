@@ -1,8 +1,10 @@
-# The fixture fleet's stack: the org modules, one extra firewall rule.
+# The fixture fleet's test stack: the org modules, one extra firewall
+# rule, the org image.
 _: {
   infra = {
     hcloud = {
       enable = true;
+      orgImage = true;
       firewall.extraRules = [
         {
           protocol = "udp";

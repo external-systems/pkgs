@@ -13,8 +13,11 @@
 #                          state plus the stack's infra.stacks.<stack>.teardownChecks
 #   facts <stack>          write and stage infra/<stack>/facts.json
 #   tofu <stack> <args>    any other tofu command on the stack
-#   cli <stack> <name> ... a provider CLI of the stack (hcloud, flarectl)
-#                          with its credentials
+#   cli <stack> <name> ... a provider CLI of the stack (hcloud, aws,
+#                          flarectl) with its credentials
+#   plan-all               plan every stack, in dependency order
+#   up-all, down-all       every test stack: up in dependency order,
+#                          down in reverse
 #   env-check [stack]      resolve the stack's .env.schema, values masked
 #   state-check            prove the state bucket works with this repo's key
 #
@@ -47,6 +50,33 @@
     fi
     tofu="$(nix build --no-link --print-out-paths ".#tofu-$stack")/bin/tofu-$stack"
     export TERRANIX_PLAN_MAX_AGE=${toString cfg.planMaxAge}
+  '';
+
+  # Runs "$@" <stack> for the stacks of legacyPackages.infraOrder that
+  # pass the jq filter $1, in apply order ($2 = reverse: backwards).
+  # Each stack is its own varlock run, so its own approval. A failure
+  # stops the rest, except going down: every stack is still tried, so
+  # one stuck stack does not leave the others up.
+  each = filter: direction: command: let
+    stop = lib.optionalString (command != "down") "break";
+  in ''
+    cd "$DEVENV_ROOT"
+    system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+    names="$(nix eval --json ".#legacyPackages.$system.infraOrder" | jq -r '[.[] | select(${filter}) | .name] | ${direction} | .[]')"
+    if [ -z "$names" ]; then echo "no stack matches"; exit 0; fi
+    echo "stacks, in order: $(echo "$names" | tr '\n' ' ')"
+    failed=""
+    for name in $names; do
+      echo "== ${command} $name"
+      if ! ${command} "$name"; then
+        failed="$failed $name"
+        ${stop}
+      fi
+    done
+    if [ -n "$failed" ]; then
+      echo "${command} failed for:$failed" >&2
+      exit 1
+    fi
   '';
 
   verb = usage: flag: ''
@@ -114,6 +144,21 @@ in {
       tofu = {
         description = "tofu <stack> <args>: any other OpenTofu command on a stack, with its credentials";
         exec = verb "tofu <stack> <args>" "";
+      };
+
+      plan-all = {
+        description = "plan-all: plan every stack in dependency order (one 1Password approval per stack)";
+        exec = each "true" "." "plan";
+      };
+
+      up-all = {
+        description = "up-all: bring every test stack up, in dependency order (one 1Password approval per stack)";
+        exec = each ".test" "." "up";
+      };
+
+      down-all = {
+        description = "down-all: bring every test stack down, in reverse order, each with its teardown check";
+        exec = each ".test" "reverse" "down";
       };
 
       cli = {

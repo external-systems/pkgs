@@ -15,7 +15,9 @@
     description = "The stack's facts (tofu references allowed). Empty: no `facts` output.";
   };
 
-  config.output = lib.mkIf (config.infra.facts != {}) {
+  # A stack whose modules found nothing to report (a server stack that
+  # attaches another stack's addresses) has no output and no facts.json.
+  config.output = lib.mkIf (lib.any (v: v != {}) (lib.attrValues config.infra.facts)) {
     facts = {
       value = config.infra.facts;
       sensitive = false;

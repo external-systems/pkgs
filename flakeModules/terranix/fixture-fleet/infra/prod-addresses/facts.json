@@ -1,0 +1,19 @@
+{
+  "entries": {
+    "front": {
+      "kind": "floating",
+      "prefix": "192.0.2.80/32",
+      "provider": "hcloud"
+    }
+  },
+  "machines": {
+    "fx-p0": {
+      "gateway6": "fe80::1",
+      "ipv4": "192.0.2.20",
+      "ipv6": "2001:db8:2::1",
+      "ipv6Prefix": "2001:db8:2::/64",
+      "location": "fsn1",
+      "provider": "hcloud"
+    }
+  }
+}

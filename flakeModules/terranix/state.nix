@@ -4,7 +4,9 @@
 #
 # s3: one versioned bucket for the whole org, key
 # <prefix>/<stack>/terraform.tfstate (one prefix per repo; the repo's
-# IAM user may touch only its prefix), OpenTofu's S3 lock file.
+# IAM user may touch only its prefix), OpenTofu's S3 lock file. A stack
+# with an environment keeps its state under <prefix>/<environment>/, so
+# each environment can have an IAM user limited to its own states.
 # Workspaces go under <prefix>/env: as well, so a prefix-limited user
 # can list them. Bucket versioning is the history: roll back by copying
 # an old version over the current object. `state-check` proves
@@ -27,7 +29,13 @@
 {
   state,
   name,
-}: {lib, ...}: {
+  environment ? null,
+}: {lib, ...}: let
+  scope =
+    if environment == null
+    then state.prefix
+    else "${state.prefix}/${environment}";
+in {
   terraform = lib.mkMerge [
     # use_lockfile and state encryption.
     {required_version = ">= 1.10";}
@@ -36,8 +44,8 @@
       backend.s3 = lib.mkMerge [
         {
           inherit (state) bucket region;
-          key = "${state.prefix}/${name}/terraform.tfstate";
-          workspace_key_prefix = "${state.prefix}/env:";
+          key = "${scope}/${name}/terraform.tfstate";
+          workspace_key_prefix = "${scope}/env:";
           use_lockfile = true;
         }
         (lib.mkIf (state.endpoint != null) {

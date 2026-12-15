@@ -11,6 +11,8 @@
 #                                 repo's own key (infra.state.backend = "s3")
 #   legacyPackages.infra.<stack>  configuration, tofu and providers, for
 #                                 inspection (nix build .#infra.<stack>.configuration)
+#   legacyPackages.infraOrder     every stack's settings, in apply order
+#                                 (infra.stacks.<s>.dependsOn)
 # With an `infra.fleet` (meta.name set) also
 #   infra.join (read-only)        the join of the fleet and every
 #                                 infra/<stack>/facts.json (./terranix/join.nix);
@@ -25,8 +27,8 @@
 # A stack is a terranix module. It gets the module args `stack` (its
 # name), `fleet` and `infra` (the fleet and the join, null without a
 # fleet) and `infra.extraArgs`/its own `extraArgs`, the org provider
-# modules (./terranix/providers: infra.hcloud, infra.dns.cloudflare, off
-# until enabled), plus the state module
+# modules (./terranix/providers: infra.hcloud, infra.aws,
+# infra.dns.cloudflare, off until enabled), plus the state module
 # (backend + encryption, ./terranix/state.nix) and the opt-in `infra.facts`
 # output (./terranix/facts.nix). Providers come from its own
 # terraform.required_providers. Credentials: infra/.env.schema, or
@@ -53,7 +55,17 @@
   join = import ./terranix/join.nix {
     inherit lib root;
     inherit (cfg) fleet;
+    known = lib.attrNames cfg.stacks;
   };
+  # What a stack waits for: what it declares, plus the stacks its
+  # machines take their addresses from.
+  dependsOnOf = name:
+    lib.unique (cfg.stacks.${name}.dependsOn ++ lib.optionals hasFleet (join.ofStack name).needs);
+  # Every stack after the stacks it depends on.
+  ordered = let
+    sorted = lib.toposort (a: b: lib.elem a (dependsOnOf b)) (lib.attrNames cfg.stacks);
+  in
+    sorted.result or (throw "infra.stacks: dependsOn has a cycle through ${lib.concatStringsSep ", " sorted.cycle}");
   # Every stack reads the state settings through here.
   state =
     lib.throwIf (cfg.state.backend == "s3" && (cfg.state.bucket == null || cfg.state.region == null || cfg.state.prefix == null))
@@ -101,6 +113,29 @@ in {
               lifecycle.prevent_destroy; it gets `up`/`down`, and it
               records the branch that applied it (terraform_data.test_branch)
               so another branch's plan is refused.
+            '';
+          };
+          environment = mkOption {
+            type = types.nullOr (types.strMatching "[a-z][a-z0-9-]*");
+            default = null;
+            example = "test";
+            description = ''
+              The stack's environment (test, prod, ...). Its state lives
+              under <prefix>/<environment>/<stack>/, so each environment
+              can have its own IAM user, and its credentials come from
+              that environment's vault (the stack's .env.schema). null:
+              state directly under the prefix.
+            '';
+          };
+          dependsOn = mkOption {
+            type = types.listOf types.str;
+            default = [];
+            description = ''
+              Stacks applied before this one and destroyed after it
+              (`plan-all`, `up-all`, `down-all`). The stack a machine
+              takes its addresses from (infra.fleet `addressStack`) is
+              added by itself. A stack reads another stack's committed
+              facts through the module arg `infra`.
             '';
           };
           teardownChecks = mkOption {
@@ -195,7 +230,8 @@ in {
           inherit pkgs name;
           inherit (s) providers extraModules;
           inherit state;
-          inherit (s) test;
+          inherit (s) test environment;
+          dependsOn = dependsOnOf name;
           teardownChecks = s.teardownChecks pkgs;
           module = "${root}/${name}";
           extraArgs =
@@ -256,7 +292,11 @@ in {
         (lib.filterAttrs (name: _: cfg.stacks.${name}.test) stacks);
 
       # Inspection: configuration, tofu, providers, settings, wrapper.
-      legacyPackages.infra = stacks;
+      legacyPackages = {
+        infra = stacks;
+        # Every stack in apply order, for the -all verbs.
+        infraOrder = map (name: {inherit name;} // stacks.${name}.settings) ordered;
+      };
     };
   };
 }
