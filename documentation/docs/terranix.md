@@ -127,9 +127,9 @@ and lets the org modules write the resources:
 {
   meta.name = "infra";                     # the `clan` label; null: no fleet
   dns = { zone = "example.org"; subdomain = "infra"; aliases.hs = "m0"; };
-  stacks.clan-test = { provider = "hcloud"; publicPorts.tcp = ["443"]; };
-  machines.m0 = { stack = "clan-test"; location = "hel1"; type = "cpx22"; ipv4 = true; };
-  entries.edge = { stack = "clan-test"; kind = "floating"; family = "ipv6"; location = "hel1"; };
+  stacks.clan-test.publicPorts.tcp = ["443"];
+  machines.m0 = { provider = "hcloud"; stack = "clan-test"; location = "hel1"; type = "cpx22"; ipv4 = true; };
+  entries.edge = { provider = "hcloud"; stack = "clan-test"; kind = "floating"; family = "ipv6"; location = "hel1"; };
 }
 ```
 
@@ -146,20 +146,29 @@ _: {
 
 | Piece | What |
 |---|---|
-| `infra.fleet` | schema `flakeModules/terranix/fleet-schema.nix`: `meta.name`, `dns`, `stacks` (provider, publicPorts), `machines` (stack, location, type, ipv4, tags, labels, publicPorts), `entries`. A repo adds its own machine fields by declaring `infra.fleet.machines` again; it may set `labels` from them |
-| facts | `infra/<stack>/facts.json`, schema `facts-schema.nix`, written by the provider modules' `facts` output. No free-form keys |
-| `infra.join` | read-only: `fleet`, `facts`, `machines`/`entries` (`{intent, facts}`), `missing`, `errors`, `ofStack`. Also the stack arg `infra`; the fleet is the stack arg `fleet` |
+| `infra.fleet` | schema `flakeModules/terranix/fleet-schema.nix`: `meta.name`, `dns`, `stacks` (publicPorts), `machines` (`provider`, `stack`, `addressStack`, `location`, `type`, `arch`, `ipv4`, `spot`, `tags`, `labels`, `publicPorts`), `entries` (`provider`, `stack`, `kind`, `family`, `location`). A repo adds its own machine fields by declaring `infra.fleet.machines` again; it may set `labels` from them |
+| facts | `infra/<stack>/facts.json`, schema `facts-schema.nix`, written by the provider modules' `facts` output: per machine `provider`, `location`, `ipv4`, `ipv6`, `ipv6Prefix`, `gateway6` (all but the first two optional); per entry `kind`, `provider`, `prefix`, `holder`. Addresses only, no ids, no free-form keys |
+| `infra.join` | read-only: `fleet`, `stacks`, `facts`, `machines`/`entries` (`{intent, facts}`), `missing`, `errors`, `ofStack` (`machines`, `addressed`, `entries`, `needs`). Also the stack arg `infra`; the fleet is the stack arg `fleet` |
 | `checks.fleet` | fails on any `errors` (a fact for a machine not in the fleet, in the wrong stack, of another provider) |
-| `infra.hcloud` | servers (labels `clan`, `stack`, the machine's `labels`; `image` default `debian-13`, never drift), the `nodes` firewall (ICMP, SSH from `var.admin_cidrs`, `firewall.extraRules`, the stack's publicPorts), a firewall per machine with ports of its own, floating IPs, the `admin` SSH key, and the facts. Credentials: `HCLOUD_TOKEN`, `TF_VAR_admin_ssh_public_key`, `TF_VAR_admin_cidrs` |
+| `infra.hcloud` | for the stack's `provider = "hcloud"` machines and entries: servers (labels `clan`, `stack`, the machine's `labels`), the `nodes` firewall (ICMP, SSH from `var.admin_cidrs`, `firewall.extraRules`, the stack's publicPorts), a firewall per machine with ports of its own, floating IPs, the `admin` SSH key, and the facts. `orgImage = true` boots the org NixOS image (the project's newest `org-image=nixos` snapshot per architecture); otherwise `image`, default `debian-13`. Images are never drift. Both lifecycles: for machines with `addressStack` set to this stack it allocates primary IPs `<machine>-v4`/`-v6` and writes their facts; a server stack attaches them by name. Outside a test stack, primary and floating IPs have `prevent_destroy`. Credentials: `HCLOUD_TOKEN`, and with servers `TF_VAR_admin_ssh_public_key`, `TF_VAR_admin_cidrs` |
+| `infra.aws` | for the stack's `provider = "aws"` machines, in `region` (a machine's `location` is an availability zone): one VPC with an Amazon IPv6 block, a dual-stack subnet per zone in use, the `nodes` security group (same rules as hcloud) and one per machine with ports of its own, the `admin` key pair, and instances on the official NixOS AMI (`ami.release`). `spot = true` machines are one-time spot instances; t-family instances run with `cpuCredits = "standard"`. A machine without `ipv4` has no public IPv4. One lifecycle only. Facts have no `ipv6Prefix` (AWS gives single addresses). Credentials: `TF_VAR_aws_access_key_id`, `TF_VAR_aws_secret_access_key`, `TF_VAR_admin_ssh_public_key`, `TF_VAR_admin_cidrs` |
 | `infra.dns.cloudflare` | `<machine>.<subdomain>.<zone>` AAAA (and A with IPv4), and the aliases, DNS-only, for the machines of this stack. The zone is only read. Credential: `CLOUDFLARE_API_TOKEN` (DNS edit on the zone) |
 
 Each provider module also brings its **teardown checks** (every object
-by its `stack=<stack>` label; DNS records under `.<subdomain>.<zone>`)
-and its **CLI** (`cli <stack> hcloud ...`, `cli <stack> flarectl ...`,
-with the stack's token). `infra.stacks.<stack>.teardownChecks` adds the
-repo's own. The DNS check sees every record under the domain, so two
-stacks sharing one domain would see each other's records: give each a
-`subdomain` until a stack can depend on another.
+by its `stack=<stack>` label or tag; the DNS records of the stack's own
+names) and its **CLI** (`cli <stack> hcloud ...`, `cli <stack> aws ...`,
+`cli <stack> flarectl ...`, with the stack's credentials).
+`infra.stacks.<stack>.teardownChecks` adds the repo's own.
+
+**Environments.** `infra.stacks.<stack>.environment = "test";` puts the
+stack's state under `<prefix>/test/<stack>/`, so each environment can
+have its own IAM user and passphrase; its `.env.schema` reads that
+environment's vault. See [Terranix design](terranix-design.md).
+
+**Order.** `infra.stacks.<stack>.dependsOn` lists the stacks applied
+before it. The stack a machine takes its addresses from is added by
+itself. `legacyPackages.infraOrder` is every stack's settings in apply
+order; `plan-all`, `up-all` and `down-all` follow it.
 
 ## The shell side
 
@@ -181,7 +190,9 @@ imports:
 | `teardown-check <stack>` | after a destroy: the state is empty and every `infra.stacks.<stack>.teardownChecks` command prints nothing |
 | `facts <stack>` | writes and stages `infra/<stack>/facts.json` |
 | `tofu <stack> <args>` | any other tofu command |
-| `cli <stack> <name> <args>` | a provider CLI of the stack's modules (`hcloud`, `flarectl`) with its credentials, one approval |
+| `cli <stack> <name> <args>` | a provider CLI of the stack's modules (`hcloud`, `aws`, `flarectl`) with its credentials, one approval. An unknown name fails before any 1Password read |
+| `plan-all` | `plan` for every stack, in dependency order, one approval each; stops at the first failure |
+| `up-all`, `down-all` | every test stack: `up` in dependency order; `down` in reverse, trying every stack even after a failure |
 | `env-check [stack]` | resolves the `.env.schema`, values masked |
 | `state-check` | proves the state bucket works with the repo's key: versioning on, the prefix lists, a second create-only write is refused. Changes nothing lasting. Once per new repo and after a policy change |
 

@@ -14,6 +14,7 @@
         {"VM tests" = "vm-tests.md";}
         {Python = "python.md";}
         {Terranix = "terranix.md";}
+        {"Terranix design" = "terranix-design.md";}
       ];
     };
   };
