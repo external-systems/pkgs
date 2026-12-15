@@ -127,6 +127,7 @@
   settings = {
     inherit test hasFacts environment dependsOn;
     cli = lib.attrNames cli;
+    imageArchs = evaluated._meta.infra.imageArchs or [];
   };
 
   # The provider modules' checks and CLIs (providers/common.nix, via

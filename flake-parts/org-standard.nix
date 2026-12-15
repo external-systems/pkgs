@@ -153,7 +153,7 @@
       ls ${stack.noPreventDestroy} >/dev/null
       # Wrappers build (shellcheck on tofu-stack.sh and tofu-run.sh) and
       # carry the settings the shell reads.
-      jq -e '. == {test: false, hasFacts: true, environment: null, dependsOn: [], cli: []}' ${stack.wrapper}/share/terranix/settings.json
+      jq -e '. == {test: false, hasFacts: true, environment: null, dependsOn: [], cli: [], imageArchs: []}' ${stack.wrapper}/share/terranix/settings.json
       jq -e '.test == true and .environment == "test"' ${testStack.wrapper}/share/terranix/settings.json
       test -x ${stack.wrapper}/bin/tofu-fixture
       # Only a test stack records the branch that applied it.
@@ -201,7 +201,7 @@
       grep -q "(fx-m0|fx-w0|www)" ${fleetStack.teardownChecks}
       test ${toString (builtins.length (fleetStack.providers pkgs.terraform-providers))} = 2
       test -x ${fleetStack.wrapper}/bin/tofu-fleet-test
-      jq -e '.cli == ["flarectl", "hcloud"] and .dependsOn == []' ${fleetStack.wrapper}/share/terranix/settings.json
+      jq -e '.cli == ["flarectl", "hcloud"] and .dependsOn == [] and .imageArchs == ["x86_64", "aarch64"]' ${fleetStack.wrapper}/share/terranix/settings.json
       grep -q "hcloud) exec /nix/store/.*-hcloud-.*/bin/hcloud \"\$@\"" ${fleetStack.cli}
       grep -q "flarectl) exec /nix/store/.*/bin/env CF_API_TOKEN=" ${fleetStack.cli}
 

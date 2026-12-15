@@ -50,6 +50,13 @@ in {
       description = "Declare the admin SSH key and CIDR variables (set by a provider module that creates servers).";
     };
 
+    imageArchs = mkOption {
+      type = types.listOf (types.enum ["x86_64" "aarch64"]);
+      default = [];
+      internal = true;
+      description = "The architectures this stack boots the org NixOS image on (set by a provider module): what `image-upload <stack>` uploads by default.";
+    };
+
     teardownChecks = mkOption {
       type = types.attrsOf types.str;
       default = {};
@@ -64,7 +71,7 @@ in {
   };
 
   config = {
-    _meta.infra = {inherit (config.infra) teardownChecks cli;};
+    _meta.infra = {inherit (config.infra) teardownChecks cli imageArchs;};
 
     variable = lib.mkIf config.infra.admin.enable {
       admin_ssh_public_key = {

@@ -15,6 +15,8 @@
 #   tofu <stack> <args>    any other tofu command on the stack
 #   cli <stack> <name> ... a provider CLI of the stack (hcloud, aws,
 #                          flarectl) with its credentials
+#   image-upload <stack>   build the org NixOS image and upload it to the
+#                          stack's Hetzner Cloud project
 #   plan-all               plan every stack, in dependency order
 #   up-all, down-all       every test stack: up in dependency order,
 #                          down in reverse
@@ -160,6 +162,42 @@ in {
       down-all = {
         description = "down-all: bring every test stack down, in reverse order, each with its teardown check";
         exec = each ".test" "reverse" "down";
+      };
+
+      image-upload = {
+        description = "image-upload <stack> [x86_64|aarch64 ...]: build the org NixOS image and upload it to the stack's Hetzner Cloud project as a labelled snapshot (a temporary server; one 1Password approval per architecture)";
+        exec = ''
+          ${stack "image-upload <stack> [x86_64|aarch64 ...]"}
+          ${op}
+          system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+          if [ $# -gt 0 ]; then
+            archs="$*"
+          else
+            archs="$(jq -r '.imageArchs | join(" ")' "$(dirname "$tofu")/../share/terranix/settings.json")"
+          fi
+          if [ -z "$archs" ]; then
+            echo "stack $stack boots no org image (infra.hcloud.orgImage); name the architectures to upload anyway" >&2
+            exit 1
+          fi
+          dir=infra
+          if [ -f "infra/$stack/.env.schema" ]; then dir="infra/$stack"; fi
+          # The image and its uploader come from the org-pkgs this repo pins.
+          upload="$(nix build --no-link --print-out-paths --inputs-from . "org-pkgs#packages.$system.nixos-image-hcloud-upload")/bin/nixos-image-hcloud-upload"
+          for arch in $archs; do
+            case "$arch" in
+              x86_64) hetzner=x86 ;;
+              aarch64) hetzner=arm ;;
+              *)
+                echo "unknown architecture $arch (x86_64, aarch64)" >&2
+                exit 1
+                ;;
+            esac
+            echo "== building the $arch image"
+            image="$(nix build --no-link --print-out-paths --inputs-from . "org-pkgs#packages.$arch-linux.nixos-image-hcloud")"
+            echo "== uploading it to the project of $stack"
+            ${varlock} run --path "$dir/" -- "$upload" "$image" "$hetzner"
+          done
+        '';
       };
 
       cli = {

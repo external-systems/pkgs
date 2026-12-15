@@ -191,6 +191,7 @@ imports:
 | `facts <stack>` | writes and stages `infra/<stack>/facts.json` |
 | `tofu <stack> <args>` | any other tofu command |
 | `cli <stack> <name> <args>` | a provider CLI of the stack's modules (`hcloud`, `aws`, `flarectl`) with its credentials, one approval. An unknown name fails before any 1Password read |
+| `image-upload <stack> [arch ...]` | builds the org NixOS image from the pinned org-pkgs and uploads it to the stack's Hetzner Cloud project as a snapshot labelled `org-image=nixos` (a temporary server for a few minutes); default: the architectures the stack's `orgImage` servers use. One approval per architecture. See [NixOS cloud image](nixos-cloud-image.md) |
 | `plan-all` | `plan` for every stack, in dependency order, one approval each; stops at the first failure |
 | `up-all`, `down-all` | every test stack: `up` in dependency order; `down` in reverse, trying every stack even after a failure |
 | `env-check [stack]` | resolves the `.env.schema`, values masked |

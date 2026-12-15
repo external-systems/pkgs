@@ -271,6 +271,7 @@ in {
 
     infra = {
       admin.enable = servers != {};
+      imageArchs = lib.optionals cfg.orgImage archs;
 
       # The expressions of every address this stack owns: a split
       # machine's from its primary IPs, the others' from their server.
