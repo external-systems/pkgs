@@ -173,7 +173,7 @@
       # Fleet: the join over four stacks, no errors; facts are missing
       # only where no facts.json exists yet.
       test ${toString (builtins.length join.errors)} = 0
-      test ${lib.escapeShellArg (toString join.missing)} = "machines.fx-a0 machines.fx-a1 machines.fx-w0"
+      test ${lib.escapeShellArg (toString join.missing)} = "machines.fx-a0 machines.fx-a1 machines.fx-w0 entries.aws-edge entries.aws-edge4"
       test ${lib.escapeShellArg (toString (join.ofStack "prod-servers").needs)} = prod-addresses
       test ${lib.escapeShellArg join.machines.fx-p0.facts.ipv4} = 192.0.2.20
 
@@ -237,6 +237,12 @@
       jq -e '.resource.aws_security_group["fx-a0"].ingress[0].from_port == 8443' $w
       jq -e '.output.facts.value.machines["fx-a1"] | (has("ipv4") or has("ipv6Prefix")) | not' $w
       jq -e '.output.facts.value.machines["fx-a0"].location == "eu-west-3b"' $w
+      # Borders forward; the entry is a reserved /80 and an address
+      # that floating-ip, not tofu, assigns.
+      jq -e '.resource.aws_instance["fx-a0"].source_dest_check == false and .resource.aws_instance["fx-a1"].source_dest_check == true' $w
+      jq -e '.resource.aws_ec2_subnet_cidr_reservation["aws-edge"] | .reservation_type == "prefix" and .cidr_block == "''${cidrsubnet(aws_subnet.eu-west-3b.ipv6_cidr_block, 16, 65280)}"' $w
+      jq -e '.output.facts.value.entries["aws-edge"].prefix == "''${cidrsubnet(aws_subnet.eu-west-3b.ipv6_cidr_block, 16, 65280)}"' $w
+      jq -e '.output.facts.value.entries["aws-edge4"].prefix == "''${aws_eip.aws-edge4.public_ip}/32"' $w
       ls ${awsFleetStack.validate} >/dev/null
       grep -q 'describe-instances --filters Name=tag:stack,Values=aws-test' ${awsFleetStack.teardownChecks}
       jq -e '.cli == ["aws", "flarectl"]' ${awsFleetStack.wrapper}/share/terranix/settings.json

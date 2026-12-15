@@ -11,6 +11,12 @@
 #                            stack's publicPorts) and one per machine
 #                            with publicPorts of its own
 #   aws_key_pair.admin       from var.admin_ssh_public_key
+#   entries (floating)       ipv6: a /80 of the zone's subnet, set
+#                            aside (aws_ec2_subnet_cidr_reservation) so
+#                            floating-ip can assign it to the border
+#                            that holds it; ipv4: an aws_eip. tofu
+#                            never assigns either: floating-ip moves
+#                            them at run time
 #   aws_instance.<machine>   the official NixOS AMI of its
 #                            architecture; `spot` machines run as
 #                            one-time spot instances
@@ -35,7 +41,16 @@
   cfg = config.infra.aws;
 
   machines = lib.filterAttrs (_: m: m.provider == "aws") (infra.ofStack stack).machines;
-  zones = lib.unique (lib.sort lib.lessThan (map (m: m.location) (lib.attrValues machines)));
+  floating = lib.filterAttrs (_: e: e.provider == "aws" && e.kind == "floating") (infra.ofStack stack).entries;
+  floating6 = lib.filterAttrs (_: e: e.family == "ipv6") floating;
+  floating4 = lib.filterAttrs (_: e: e.family == "ipv4") floating;
+  zones = lib.unique (lib.sort lib.lessThan (map (o: o.location) (lib.attrValues machines ++ lib.attrValues floating)));
+  # An IPv6 entry is a /80 (what AWS delegates to a network interface)
+  # from the top of its zone's /64, away from the addresses AWS hands
+  # to instances.
+  entryPrefix = lib.listToAttrs (lib.imap0 (i: name:
+    lib.nameValuePair name "\${cidrsubnet(aws_subnet.${floating6.${name}.location}.ipv6_cidr_block, 16, ${toString (65280 + i)})}")
+  (lib.attrNames floating6));
   archs = lib.unique (map (m: m.arch) (lib.attrValues machines));
   # AWS's names for the two architectures.
   awsArch = {
@@ -283,6 +298,26 @@ in {
         }
         // lib.mapAttrs (name: m: group name (publicRules m.publicPorts)) withOwnPorts;
 
+      aws_ec2_subnet_cidr_reservation =
+        lib.mapAttrs (name: e: {
+          subnet_id = ref "aws_subnet.${e.location}" "id";
+          cidr_block = entryPrefix.${name};
+          # prefix: AWS keeps the range for prefixes assigned to network
+          # interfaces and gives no instance an address from it.
+          reservation_type = "prefix";
+          description = "${fleet.meta.name} entry ${name}, moved by floating-ip";
+        })
+        floating6;
+
+      aws_eip =
+        lib.mapAttrs (name: _: {
+          domain = "vpc";
+          tags = tags name;
+          # floating-ip associates it at run time; tofu never does.
+          lifecycle.ignore_changes = ["instance" "network_interface" "associate_with_private_ip"];
+        })
+        floating4;
+
       aws_key_pair.admin = {
         key_name = "${fleet.meta.name}-${stack}-admin";
         public_key = "\${var.admin_ssh_public_key}";
@@ -299,6 +334,8 @@ in {
             [(ref "aws_security_group.nodes" "id")]
             ++ lib.optional (withOwnPorts ? ${name}) (ref "aws_security_group.${name}" "id");
           associate_public_ip_address = m.ipv4;
+          # AWS drops packets an instance forwards unless told not to.
+          source_dest_check = !m.forwards;
           ipv6_address_count = 1;
           root_block_device = {
             volume_size = cfg.rootVolumeGb;
@@ -342,13 +379,27 @@ in {
         })
         machines;
 
-      facts.machines =
-        lib.mapAttrs (name: m: {
-          provider = "aws";
-          inherit (m) location;
-          inherit (config.infra.addresses.${name}) ipv4 ipv6;
-        })
-        machines;
+      facts = {
+        machines =
+          lib.mapAttrs (name: m: {
+            provider = "aws";
+            inherit (m) location;
+            inherit (config.infra.addresses.${name}) ipv4 ipv6;
+          })
+          machines;
+
+        entries =
+          lib.mapAttrs (name: e: {
+            inherit (e) kind;
+            provider = "aws";
+            prefix =
+              if e.family == "ipv6"
+              then entryPrefix.${name}
+              else "${ref "aws_eip.${name}" "public_ip"}/32";
+            holder = null;
+          })
+          floating;
+      };
 
       # Every object above carries the tag stack=<stack>.
       teardownChecks = {
@@ -358,6 +409,7 @@ in {
         security-group = left "security-groups" "SecurityGroups[].GroupId" "";
         internet-gateway = left "internet-gateways" "InternetGateways[].InternetGatewayId" "";
         key-pair = left "key-pairs" "KeyPairs[].KeyName" "";
+        address = left "addresses" "Addresses[].AllocationId" "";
         volume = left "volumes" "Volumes[].VolumeId" "";
       };
 

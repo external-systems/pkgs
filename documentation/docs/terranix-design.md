@@ -165,6 +165,38 @@ one site leaves three of five, so etcd keeps quorum. Workers come
 later. Its floating entry lives in Helsinki; Hetzner lets it move
 between the three sites.
 
+## Edge entries per provider
+
+A cluster may have one public entry per provider, each with its own
+public pool. A Service picks its pool, and so the side traffic comes in
+on.
+
+| | Hetzner Cloud | AWS |
+|---|---|---|
+| Entry | a floating IP (an IPv6 /64, or an IPv4) | an IPv6 /80 of the borders' subnet, set aside by a subnet reservation; optionally an Elastic IP |
+| Who moves it | floating-ip, through the Hetzner API | floating-ip, through the AWS API |
+| Reach | any site of the network zone | one availability zone: the borders share a subnet |
+| tofu | creates it, never assigns it | creates it, never assigns it |
+
+AWS has no floating IPv6 and speaks no BGP with instances for public
+traffic, and a VPC route has one target. So the model is the same as on
+Hetzner: one border holds the entry and spreads flows to the backends
+over the fabric. AWS drops forwarded packets by default: a machine with
+`forwards = true` has that check off. Each AWS border holds an IAM user
+key as a clan var, limited to the calls that move the entry.
+
+**Keeping traffic on one side.** Traffic that leaves AWS is billed, so
+by default a pool's Services are advertised only by the nodes of the
+pool's own region, with the external traffic policy `Local`: AWS
+ingress stays on AWS nodes, Hetzner ingress on Hetzner nodes. A Service
+may opt out; it is then advertised by every node and spreads to every
+backend. Nodes carry region and zone labels (`hcloud-eu-central`,
+`aws-eu-west-3`; the site or availability zone).
+
+Status: the entries, their facts and the forwarding switch are built.
+The `aws` provider of floating-ip and the per-region advertisement are
+clanServices work, after a first field cycle.
+
 ## Rules that follow
 
 - A stack creates cloud objects only. Nothing inside the OS.

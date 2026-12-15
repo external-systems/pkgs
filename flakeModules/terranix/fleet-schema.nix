@@ -122,6 +122,11 @@ in {
             default = false;
             description = "Whether the machine gets a public IPv4. IPv6 is always on.";
           };
+          forwards = mkOption {
+            type = types.bool;
+            default = false;
+            description = "The machine forwards packets that are not addressed to it (a router, an edge border). Providers that drop such packets by default are told not to (aws: the source/destination check).";
+          };
           tags = mkOption {
             type = types.listOf types.str;
             default = [];

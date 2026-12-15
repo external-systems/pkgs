@@ -47,6 +47,7 @@
       arch = "aarch64";
       ipv4 = true;
       spot = true;
+      forwards = true;
       role = "agent";
       publicPorts.tcp = ["8443"];
     };
@@ -67,6 +68,20 @@
       kind = "floating";
       family = "ipv6";
       location = "hel1";
+    };
+    aws-edge = {
+      provider = "aws";
+      stack = "aws-test";
+      kind = "floating";
+      family = "ipv6";
+      location = "eu-west-3b";
+    };
+    aws-edge4 = {
+      provider = "aws";
+      stack = "aws-test";
+      kind = "floating";
+      family = "ipv4";
+      location = "eu-west-3b";
     };
     front = {
       provider = "hcloud";
