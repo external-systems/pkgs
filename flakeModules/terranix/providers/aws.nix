@@ -21,9 +21,10 @@
 #                            architecture; `spot` machines run as
 #                            one-time spot instances
 # One lifecycle only (test stacks): addresses come and go with the
-# instance. A machine without `ipv4` has no public IPv4 (it still has a
-# private one inside the VPC). AWS gives a machine single IPv6
-# addresses, not a prefix: its facts have no ipv6Prefix and no gateway6.
+# instance. A machine without `ipv4` has no public IPv4. Every machine
+# has a private address inside the VPC, the site's private network: the
+# fact privateIpv4. AWS gives a machine single IPv6 addresses, not a
+# prefix: its facts have no ipv6Prefix and no gateway6.
 #
 # Credentials (the stack's .env.schema): TF_VAR_aws_access_key_id and
 # TF_VAR_aws_secret_access_key (the provider's own key: AWS_* belongs to
@@ -122,8 +123,8 @@ in {
 
     vpcCidr = mkOption {
       type = types.str;
-      default = "10.250.0.0/16";
-      description = "The VPC's private IPv4 block; each zone in use gets a /24 of it. Machines talk over their public addresses, so it only needs to be free inside this VPC.";
+      default = "172.21.0.0/16";
+      description = "The VPC's private IPv4 block, the site's private network; each zone in use gets a /24 of it, and each machine's address in it is the fact privateIpv4. Outside 10.0.0.0/8 (the clusters' own ranges).";
     };
 
     ami = {
@@ -389,6 +390,7 @@ in {
             provider = "aws";
             inherit (m) location;
             inherit (config.infra.addresses.${name}) ipv4 ipv6;
+            privateIpv4 = ref "aws_instance.${name}" "private_ip";
           })
           machines;
 

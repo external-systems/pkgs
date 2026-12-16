@@ -5,6 +5,10 @@ _: {
     hcloud = {
       enable = true;
       orgImage = true;
+      privateNetwork = {
+        enable = true;
+        range = "172.20.0.0/16";
+      };
       firewall.extraRules = [
         {
           protocol = "udp";

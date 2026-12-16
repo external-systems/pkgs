@@ -193,6 +193,13 @@
       jq -e '.resource.hcloud_floating_ip.edge | .type == "ipv6" and (.lifecycle | has("prevent_destroy") | not)' $f
       jq -e '.output.facts.value.machines["fx-w0"] | (has("ipv4") or has("providerId")) | not' $f
       jq -e '.output.facts.value.machines | keys == ["fx-m0", "fx-w0"]' $f
+      # The site's private network: one network, the servers' subnet,
+      # an attachment per server and its address as a fact.
+      jq -e '.resource.hcloud_network.main.ip_range == "172.20.0.0/16"' $f
+      jq -e '.resource.hcloud_network_subnet.nodes | .network_zone == "eu-central" and .type == "cloud"' $f
+      jq -e '.resource.hcloud_server_network | keys == ["fx-m0", "fx-w0"]' $f
+      jq -e '.output.facts.value.machines["fx-w0"].privateIpv4 == "''${hcloud_server_network.fx-w0.ip}"' $f
+      grep -q 'hcloud network list -o noheader -l stack=fleet-test' ${fleetStack.teardownChecks}
       jq -e '.output.facts.value.entries.edge.prefix == "''${hcloud_floating_ip.edge.ip_network}"' $f
       jq -e 'has("infra") | not' $f
       ls ${fleetStack.validate} ${fleetStack.noPreventDestroy} >/dev/null
@@ -237,6 +244,8 @@
       jq -e '.resource.aws_security_group["fx-a0"].ingress[0].from_port == 8443' $w
       jq -e '.output.facts.value.machines["fx-a1"] | (has("ipv4") or has("ipv6Prefix")) | not' $w
       jq -e '.output.facts.value.machines["fx-a0"].location == "eu-west-3b"' $w
+      jq -e '.output.facts.value.machines["fx-a1"].privateIpv4 == "''${aws_instance.fx-a1.private_ip}"' $w
+      jq -e '.resource.aws_vpc.main.cidr_block == "172.21.0.0/16"' $w
       # Borders forward; the entry is a reserved /80 and an address
       # that floating-ip, not tofu, assigns.
       jq -e '.resource.aws_instance["fx-a0"].source_dest_check == false and .resource.aws_instance["fx-a1"].source_dest_check == true' $w
