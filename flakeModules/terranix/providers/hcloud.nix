@@ -10,6 +10,12 @@
 #                        stack's publicPorts) and one per machine with
 #                        publicPorts of its own
 #   hcloud_ssh_key       `admin`, from var.admin_ssh_public_key
+# The site's private network (privateNetwork.enable):
+#   hcloud_network       `main`, the range; hcloud_network_subnet
+#                        `nodes`, its first /24, for the servers
+#   hcloud_server_network  per server; Hetzner assigns the address,
+#                        which is the fact privateIpv4. Hetzner's
+#                        firewalls do not filter this network
 # Addresses, two lifecycles (documentation/docs/terranix-design.md):
 #   one lifecycle        (machine.addressStack = null) the server gets
 #                        the addresses Hetzner assigns; its stack writes
@@ -95,6 +101,7 @@
     else "data.hcloud_primary_ip.${name}-${family}";
 
   hcloud = "${pkgs.hcloud}/bin/hcloud";
+  private = cfg.privateNetwork.enable && servers != {};
 in {
   options.infra.hcloud = {
     enable = lib.mkEnableOption "Hetzner Cloud servers, addresses, firewalls and an admin SSH key for this stack's infra.fleet machines and entries";
@@ -115,6 +122,22 @@ in {
         project). `clan machines update` then switches the machine in
         place, with no install and no disk wipe.
       '';
+    };
+
+    privateNetwork = {
+      enable = lib.mkEnableOption "the site's private network: one Hetzner network for the stack, every server attached to it, each server's private address in the facts";
+
+      range = mkOption {
+        type = types.strMatching "[0-9.]+/[0-9]{1,2}";
+        example = "172.20.0.0/16";
+        description = "The network's IPv4 range, a /16. Outside 10.0.0.0/8 (the clusters' own ranges) and not 172.31.0.0/16 (Hetzner's gateway lives there). The servers get its first /24; the rest stays free for later subnets (elastic node groups).";
+      };
+
+      zone = mkOption {
+        type = types.str;
+        default = "eu-central";
+        description = "The Hetzner network zone of the subnet: a site. A network cannot cross zones.";
+      };
     };
 
     firewall.extraRules = mkOption {
@@ -151,6 +174,12 @@ in {
       {
         assertion = fleet != null;
         message = "stack ${stack}: infra.hcloud needs infra.fleet (its meta.name and machines)";
+      }
+      {
+        # A private address is assigned when the server is made, so it
+        # would be a fact of a server stack, which writes none.
+        assertion = cfg.privateNetwork.enable -> attaching == {};
+        message = "stack ${stack}: infra.hcloud.privateNetwork works with one lifecycle only; its machines cannot set addressStack yet";
       }
     ];
 
@@ -257,6 +286,31 @@ in {
         })
         servers;
 
+      hcloud_network = lib.mkIf private {
+        main = {
+          name = "${fleet.meta.name}-${stack}";
+          ip_range = cfg.privateNetwork.range;
+          inherit labels;
+        };
+      };
+
+      hcloud_network_subnet = lib.mkIf private {
+        nodes = {
+          network_id = ref "hcloud_network.main" "id";
+          type = "cloud";
+          network_zone = cfg.privateNetwork.zone;
+          ip_range = "\${cidrsubnet(hcloud_network.main.ip_range, 8, 0)}";
+        };
+      };
+
+      # Its own resource, not the server's `network` block: attaching
+      # then never replaces a server.
+      hcloud_server_network = lib.mkIf private (lib.mapAttrs (name: _: {
+          server_id = ref "hcloud_server.${name}" "id";
+          subnet_id = ref "hcloud_network_subnet.nodes" "id";
+        })
+        servers);
+
       hcloud_floating_ip =
         lib.mapAttrs (name: e: {
           inherit name;
@@ -307,6 +361,10 @@ in {
               if allocated ? ${name}
               then ref "hcloud_primary_ip.${name}-v6" "ip_network"
               else ref "hcloud_server.${name}" "ipv6_network";
+            privateIpv4 =
+              if private && servers ? ${name}
+              then ref "hcloud_server_network.${name}" "ip"
+              else null;
             gateway6 = "fe80::1";
           })
           addressed;
@@ -328,7 +386,7 @@ in {
 
       # Every object above carries stack=<stack>. A one-lifecycle
       # server's primary IPs carry no labels and go with the server.
-      teardownChecks = lib.genAttrs ["server" "firewall" "ssh-key" "floating-ip" "primary-ip"] (kind: "${hcloud} ${kind} list -o noheader -l stack=${stack}");
+      teardownChecks = lib.genAttrs ["server" "firewall" "ssh-key" "floating-ip" "primary-ip" "network"] (kind: "${hcloud} ${kind} list -o noheader -l stack=${stack}");
 
       cli.hcloud = hcloud;
     };

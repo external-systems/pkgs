@@ -36,6 +36,11 @@ in {
             default = null;
             description = "The machine's own public IPv6.";
           };
+          privateIpv4 = mkOption {
+            type = types.nullOr (types.strMatching "[0-9.]+");
+            default = null;
+            description = "The machine's address on its site's private network (hcloud: the stack's network; aws: the VPC); null where the stack has none. Reachable only inside the site.";
+          };
           ipv6Prefix = mkOption {
             type = types.nullOr ipv6Prefix;
             default = null;

@@ -122,9 +122,10 @@ A cluster's machines have one of three jobs:
 | Manager | RKE2 server, a fabric leaf | public IPv6, closed |
 | Worker | RKE2 agent, a fabric leaf | public IPv6, closed |
 
-Status: not built. The test bed still runs one cluster over two
-providers with managers as spines and borders. Phase 1 below changes
-that.
+Status: partly built. The provider modules make a site's private
+network and publish each machine's private address as a fact. The
+fabric over it, edge nodes and Cluster Mesh are clan-side work (phase
+1).
 
 ## Static and elastic nodes
 
