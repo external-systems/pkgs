@@ -134,7 +134,7 @@ in {
       };
       release = mkOption {
         type = types.str;
-        default = "25.11";
+        default = "26.11";
         description = "NixOS release of the AMI new instances boot (the newest `nixos/<release>*` image of the machine's architecture). Changes are no drift (ignore_changes): a running instance keeps its disk.";
       };
     };
@@ -343,8 +343,12 @@ in {
             tags = tags name;
           };
           # IMDSv2 only: a request forged through a service cannot
-          # read the metadata.
-          metadata_options.http_tokens = "required";
+          # read the metadata. Also on its IPv6 address (fd00:ec2::254),
+          # which is off unless asked for.
+          metadata_options = {
+            http_tokens = "required";
+            http_protocol_ipv6 = "enabled";
+          };
           tags = tags name // m.labels;
           # The routes must be there before the first boot fetches
           # the SSH key and the machine is called up.
