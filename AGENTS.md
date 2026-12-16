@@ -29,6 +29,7 @@ inventory, no clan vars, no fleet policy, no secret, no real address.
 - `git add -A` before any `nix` command (Nix only sees tracked files).
 - `fmt`, then `check`. Both must pass before a change is done.
 - Build what you touched: `nix build .#<package>`.
+- CI is for checks only: nothing in `checks` may build an image or boot a VM. The image's content check is `nix build .#nixos-image-hcloud-check`, by hand.
 - VM tests: `vm-test --list`, `vm-test <name>` (local KVM) or `vm-test <name> --remote`. Never in CI.
 - A terranix module change: `checks.terranix-module` validates the fixture stacks offline. A provider change is proven live from external-systems/infrastructure (its test cycle), before the PR merges.
 
