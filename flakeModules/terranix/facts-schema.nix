@@ -1,8 +1,11 @@
 # Schema of infra/<stack>/facts.json: what a provider assigned, written
 # by `apply` from the stack's one OpenTofu output, `facts` (the provider
-# modules in ./providers set it). The same shape for every provider. No
-# free-form keys: anything not declared here fails evaluation, so a stray
-# (or secret) output never reaches a consumer unnoticed.
+# modules in ./providers set it). The same shape for every provider, and
+# only what Nix needs at evaluation: addresses and prefixes. No ids (a
+# service that needs its own id reads the provider's metadata at run
+# time) and no free-form keys: anything not declared here fails
+# evaluation, so a stray (or secret) output never reaches a consumer
+# unnoticed. terranix drops nulls from the output, so absent means null.
 {lib, ...}: let
   inherit (lib) mkOption types;
   ipv6 = types.strMatching "[0-9a-f:]+";
@@ -19,31 +22,29 @@ in {
             type = types.str;
             description = "Provider that holds the machine.";
           };
-          providerId = mkOption {
-            type = types.str;
-            description = "The provider's id of the server (floating-ip `target`).";
-          };
           location = mkOption {
             type = types.str;
-            description = "Provider location the server runs in.";
+            description = "Provider location of the machine's addresses.";
           };
           ipv4 = mkOption {
             type = types.nullOr (types.strMatching "[0-9.]+");
-            # terranix drops nulls from the output, so absent means null.
             default = null;
             description = "Public IPv4, null on an IPv6-only machine.";
           };
           ipv6 = mkOption {
-            type = ipv6;
-            description = "The machine's own IPv6 (the provider's ::1 of its prefix).";
+            type = types.nullOr ipv6;
+            default = null;
+            description = "The machine's own public IPv6.";
           };
           ipv6Prefix = mkOption {
-            type = ipv6Prefix;
-            description = "The IPv6 prefix the provider gives the machine (a /64).";
+            type = types.nullOr ipv6Prefix;
+            default = null;
+            description = "The IPv6 prefix the provider routes to the machine (hcloud: a /64); null where a machine gets single addresses (aws).";
           };
           gateway6 = mkOption {
-            type = ipv6;
-            description = "IPv6 default gateway (link-local on Hetzner).";
+            type = types.nullOr ipv6;
+            default = null;
+            description = "IPv6 default gateway where it is static (hcloud: link-local); null where the machine learns it (router advertisements).";
           };
         };
       });
@@ -61,10 +62,6 @@ in {
           provider = mkOption {
             type = types.str;
             description = "Provider that holds the address.";
-          };
-          providerId = mkOption {
-            type = types.str;
-            description = "The provider's id of the address.";
           };
           prefix = mkOption {
             type = prefix;

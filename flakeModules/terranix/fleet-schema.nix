@@ -1,8 +1,14 @@
 # Schema of `infra.fleet` (flakeModules.terranix): the intent, written by
-# hand. Machines and entries name the stack that creates them; the
-# provider modules (./providers) read them, and the join (./join.nix)
-# checks them against the facts. What a provider assigns (addresses,
-# ids) is not intent: that is ./facts-schema.nix.
+# hand. Machines and entries name their provider and the stack that
+# creates them; the provider modules (./providers) read them, and the
+# join (./join.nix) checks them against the facts. What a provider
+# assigns (addresses) is not intent: that is ./facts-schema.nix.
+#
+# Two lifecycles (documentation/docs/terranix-design.md): a machine with
+# `addressStack` gets its public addresses from that stack, allocated
+# once, and its server from `stack`, rebuilt at will with no new facts.
+# Without it (test stacks) the server's stack owns both and a destroy
+# leaves nothing.
 #
 # A repo adds its own fields by declaring them again, e.g. clan roles on
 # every machine, and may set `labels` from them:
@@ -64,14 +70,9 @@ in {
 
     stacks = mkOption {
       default = {};
-      description = "The stacks that hold fleet machines or entries, keyed like infra/<stack>.";
+      description = "Per-stack intent, keyed like infra/<stack>. A stack that only needs the defaults needs no entry.";
       type = types.attrsOf (types.submodule {
         options = {
-          provider = mkOption {
-            type = types.str;
-            example = "hcloud";
-            description = "The provider every machine and entry of this stack lives in (its facts must say the same).";
-          };
           publicPorts = ports "every machine of the stack, beyond SSH, ICMP and the provider module's firewall.extraRules";
         };
       });
@@ -82,24 +83,49 @@ in {
       description = "Every machine, keyed by its name (also its provider server name and hostname).";
       type = types.attrsOf (types.submodule {
         options = {
+          provider = mkOption {
+            type = types.str;
+            example = "hcloud";
+            description = "The provider that holds the machine: the provider module of that name creates it (hcloud, aws).";
+          };
           stack = mkOption {
             type = types.str;
-            description = "The stack that creates this machine.";
+            description = "The stack that creates this machine's server.";
+          };
+          addressStack = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            description = "The stack that allocates this machine's public addresses, once, with their facts; the server stack then attaches them and writes no facts. null: the server's stack owns the addresses too (one lifecycle, test stacks).";
           };
           location = mkOption {
             type = types.str;
             example = "hel1";
-            description = "Provider location.";
+            description = "Provider location (hcloud: a location; aws: an availability zone).";
           };
           type = mkOption {
             type = types.str;
             example = "cpx32";
             description = "Provider server type.";
           };
+          arch = mkOption {
+            type = types.enum ["x86_64" "aarch64"];
+            default = "x86_64";
+            description = "CPU architecture of the server type: picks the image.";
+          };
+          spot = mkOption {
+            type = types.bool;
+            default = false;
+            description = "Run on spare capacity the provider may take back (aws: a one-time spot instance, terminated on interruption). Test machines only.";
+          };
           ipv4 = mkOption {
             type = types.bool;
             default = false;
             description = "Whether the machine gets a public IPv4. IPv6 is always on.";
+          };
+          forwards = mkOption {
+            type = types.bool;
+            default = false;
+            description = "The machine forwards packets that are not addressed to it (a router, an edge border). Providers that drop such packets by default are told not to (aws: the source/destination check).";
           };
           tags = mkOption {
             type = types.listOf types.str;
@@ -121,9 +147,14 @@ in {
       description = "Public entry addresses (e.g. for edge ECMP), keyed by entry name.";
       type = types.attrsOf (types.submodule {
         options = {
+          provider = mkOption {
+            type = types.str;
+            example = "hcloud";
+            description = "The provider that holds the address.";
+          };
           stack = mkOption {
             type = types.str;
-            description = "The stack that creates this address.";
+            description = "The stack that creates this address (in production, the address stack).";
           };
           kind = mkOption {
             type = types.enum ["floating" "routed"];

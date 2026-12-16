@@ -3,8 +3,7 @@
     "edge": {
       "kind": "floating",
       "prefix": "2001:db8:ff::/64",
-      "provider": "hcloud",
-      "providerId": "3"
+      "provider": "hcloud"
     }
   },
   "machines": {
@@ -14,8 +13,7 @@
       "ipv6": "2001:db8:1::1",
       "ipv6Prefix": "2001:db8:1::/64",
       "location": "hel1",
-      "provider": "hcloud",
-      "providerId": "1"
+      "provider": "hcloud"
     }
   }
 }

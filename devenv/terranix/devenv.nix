@@ -13,10 +13,16 @@
 #                          state plus the stack's infra.stacks.<stack>.teardownChecks
 #   facts <stack>          write and stage infra/<stack>/facts.json
 #   tofu <stack> <args>    any other tofu command on the stack
-#   cli <stack> <name> ... a provider CLI of the stack (hcloud, flarectl)
-#                          with its credentials
+#   cli <stack> <name> ... a provider CLI of the stack (hcloud, aws,
+#                          flarectl) with its credentials
+#   image-upload <stack>   build the org NixOS image and upload it to the
+#                          stack's Hetzner Cloud project
+#   plan-all               plan every stack, in dependency order
+#   up-all, down-all       every test stack: up in dependency order,
+#                          down in reverse
 #   env-check [stack]      resolve the stack's .env.schema, values masked
-#   state-check            prove the state bucket works with this repo's key
+#   state-check [stack]    prove the state bucket works with the repo's key,
+#                          or for a stack with its environment's key
 #
 # Each verb is one call of the flake's tofu-<stack> wrapper, which runs
 # the gates first and then one `varlock run` (one 1Password approval,
@@ -47,6 +53,33 @@
     fi
     tofu="$(nix build --no-link --print-out-paths ".#tofu-$stack")/bin/tofu-$stack"
     export TERRANIX_PLAN_MAX_AGE=${toString cfg.planMaxAge}
+  '';
+
+  # Runs "$@" <stack> for the stacks of legacyPackages.infraOrder that
+  # pass the jq filter $1, in apply order ($2 = reverse: backwards).
+  # Each stack is its own varlock run, so its own approval. A failure
+  # stops the rest, except going down: every stack is still tried, so
+  # one stuck stack does not leave the others up.
+  each = filter: direction: command: let
+    stop = lib.optionalString (command != "down") "break";
+  in ''
+    cd "$DEVENV_ROOT"
+    system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+    names="$(nix eval --json ".#legacyPackages.$system.infraOrder" | jq -r '[.[] | select(${filter}) | .name] | ${direction} | .[]')"
+    if [ -z "$names" ]; then echo "no stack matches"; exit 0; fi
+    echo "stacks, in order: $(echo "$names" | tr '\n' ' ')"
+    failed=""
+    for name in $names; do
+      echo "== ${command} $name"
+      if ! ${command} "$name"; then
+        failed="$failed $name"
+        ${stop}
+      fi
+    done
+    if [ -n "$failed" ]; then
+      echo "${command} failed for:$failed" >&2
+      exit 1
+    fi
   '';
 
   verb = usage: flag: ''
@@ -116,6 +149,57 @@ in {
         exec = verb "tofu <stack> <args>" "";
       };
 
+      plan-all = {
+        description = "plan-all: plan every stack in dependency order (one 1Password approval per stack)";
+        exec = each "true" "." "plan";
+      };
+
+      up-all = {
+        description = "up-all: bring every test stack up, in dependency order (one 1Password approval per stack)";
+        exec = each ".test" "." "up";
+      };
+
+      down-all = {
+        description = "down-all: bring every test stack down, in reverse order, each with its teardown check";
+        exec = each ".test" "reverse" "down";
+      };
+
+      image-upload = {
+        description = "image-upload <stack> [x86_64|aarch64 ...]: build the org NixOS image and upload it to the stack's Hetzner Cloud project as a labelled snapshot (a temporary server; one 1Password approval per architecture)";
+        exec = ''
+          ${stack "image-upload <stack> [x86_64|aarch64 ...]"}
+          ${op}
+          system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+          if [ $# -gt 0 ]; then
+            archs="$*"
+          else
+            archs="$(jq -r '.imageArchs | join(" ")' "$(dirname "$tofu")/../share/terranix/settings.json")"
+          fi
+          if [ -z "$archs" ]; then
+            echo "stack $stack boots no org image (infra.hcloud.orgImage); name the architectures to upload anyway" >&2
+            exit 1
+          fi
+          dir=infra
+          if [ -f "infra/$stack/.env.schema" ]; then dir="infra/$stack"; fi
+          # The image and its uploader come from the org-pkgs this repo pins.
+          upload="$(nix build --no-link --print-out-paths --inputs-from . "org-pkgs#packages.$system.nixos-image-hcloud-upload")/bin/nixos-image-hcloud-upload"
+          for arch in $archs; do
+            case "$arch" in
+              x86_64) hetzner=x86 ;;
+              aarch64) hetzner=arm ;;
+              *)
+                echo "unknown architecture $arch (x86_64, aarch64)" >&2
+                exit 1
+                ;;
+            esac
+            echo "== building the $arch image"
+            image="$(nix build --no-link --print-out-paths --inputs-from . "org-pkgs#packages.$arch-linux.nixos-image-hcloud")"
+            echo "== uploading it to the project of $stack"
+            ${varlock} run --path "$dir/" -- "$upload" "$image" "$hetzner"
+          done
+        '';
+      };
+
       cli = {
         description = "cli <stack> <name> <args>: a provider CLI of the stack's modules (hcloud, flarectl) with its credentials";
         exec = verb "cli <stack> <name> <args>" "--cli";
@@ -133,12 +217,23 @@ in {
       };
 
       state-check = {
-        description = "state-check: prove the state bucket's versioning, this repo's prefix and the lock, with the repo's own key (changes nothing lasting)";
+        description = "state-check [stack]: prove the state bucket's versioning, the prefix and the lock, with the repo's own key or, for a stack, its environment's key (changes nothing lasting)";
         exec = ''
           cd "$DEVENV_ROOT"
           ${op}
           checker="$(nix build --no-link --print-out-paths .#state-check)/bin/state-check"
-          ${varlock} run --path infra/ -- "$checker"
+          dir=infra
+          environment=""
+          if [ -n "''${1:-}" ]; then
+            if [ ! -f "infra/$1/default.nix" ]; then
+              echo "no stack infra/$1" >&2
+              exit 1
+            fi
+            if [ -f "infra/$1/.env.schema" ]; then dir="infra/$1"; fi
+            system="$(nix eval --raw --impure --expr builtins.currentSystem)"
+            environment="$(nix eval --raw ".#legacyPackages.$system.infra.$1.settings.environment" --apply 'e: if e == null then "" else e')"
+          fi
+          ${varlock} run --path "$dir/" -- "$checker" "$environment"
         '';
       };
     };

@@ -14,7 +14,7 @@
 #   tofu-<stack> <tofu args>       any other tofu command
 #
 # From the flake: STACK, CONFIG (the config.tf.json store path), TEST,
-# HAS_FACTS, ENV_SCHEMA_DIR, RUNNER, VARLOCK. From the caller:
+# HAS_FACTS, ENV_SCHEMA_DIR, RUNNER, VARLOCK, CLI_NAMES. From the caller:
 # TERRANIX_PLAN_MAX_AGE (seconds, default 1800).
 
 root="$(git rev-parse --show-toplevel)"
@@ -134,6 +134,14 @@ case "${1:-}" in
     ;;
   --cli)
     shift
+    # Checked here, before any 1Password read.
+    case " $CLI_NAMES " in
+      *" ${1:-} "*) ;;
+      *)
+        echo "stack $STACK: cli <${CLI_NAMES// /|}> <args>" >&2
+        exit 2
+        ;;
+    esac
     run cli "$@"
     ;;
   --facts)

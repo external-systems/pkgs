@@ -4,13 +4,19 @@
 # be listed, and OpenTofu's S3 lock file locks. Run through the devenv
 # script `state-check`, which loads the state key from 1Password.
 # BUCKET, REGION, PREFIX and ENDPOINT (empty: AWS) come from the repo's
-# `infra.state` (flakeModules.terranix).
+# `infra.state` (flakeModules.terranix). An argument is an environment:
+# the check then runs under <prefix>/<environment>, where that
+# environment's key is allowed.
 #
 # It creates nothing lasting: one empty probe object under the prefix,
 # deleted again (on a versioned bucket a delete marker stays until the
 # bucket's lifecycle expires it). Run it once per new repo and after any
 # change to the repo's IAM policy.
 
+if [ -n "${1:-}" ]; then
+  PREFIX="$PREFIX/$1"
+fi
+echo "checking s3://$BUCKET/$PREFIX/"
 export AWS_DEFAULT_REGION="$REGION"
 s3() {
   if [ -n "$ENDPOINT" ]; then

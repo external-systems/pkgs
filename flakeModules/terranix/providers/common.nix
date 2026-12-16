@@ -7,6 +7,10 @@
 #                         once the stack is destroyed; `down` and
 #                         `teardown-check` run them inside the stack's
 #                         own varlock run (stack.nix)
+#   infra.admin.enable    the admins' access variables, declared once
+#                         for every provider module that makes servers:
+#                         var.admin_ssh_public_key and var.admin_cidrs
+#                         (local.admin_cidrs, _v4 and _v6 as lists)
 #   infra.cli             provider CLIs `cli <stack> <name>` runs with
 #                         the stack's credentials (stack.nix)
 # teardownChecks and cli reach stack.nix through terranix's `_meta`
@@ -39,6 +43,20 @@ in {
       description = "Per machine of this stack: its address expressions, for the DNS module.";
     };
 
+    admin.enable = mkOption {
+      type = types.bool;
+      default = false;
+      internal = true;
+      description = "Declare the admin SSH key and CIDR variables (set by a provider module that creates servers).";
+    };
+
+    imageArchs = mkOption {
+      type = types.listOf (types.enum ["x86_64" "aarch64"]);
+      default = [];
+      internal = true;
+      description = "The architectures this stack boots the org NixOS image on (set by a provider module): what `image-upload <stack>` uploads by default.";
+    };
+
     teardownChecks = mkOption {
       type = types.attrsOf types.str;
       default = {};
@@ -52,5 +70,25 @@ in {
     };
   };
 
-  config._meta.infra = {inherit (config.infra) teardownChecks cli;};
+  config = {
+    _meta.infra = {inherit (config.infra) teardownChecks cli imageArchs;};
+
+    variable = lib.mkIf config.infra.admin.enable {
+      admin_ssh_public_key = {
+        type = "string";
+        description = "The admins' SSH public key, the servers' root key (TF_VAR_admin_ssh_public_key).";
+      };
+      admin_cidrs = {
+        type = "string";
+        sensitive = true;
+        description = "Comma-separated CIDRs SSH is open to (TF_VAR_admin_cidrs).";
+      };
+    };
+
+    locals = lib.mkIf config.infra.admin.enable {
+      admin_cidrs = "\${[for c in split(\",\", var.admin_cidrs) : trimspace(c)]}";
+      admin_cidrs_v4 = "\${[for c in local.admin_cidrs : c if !strcontains(c, \":\")]}";
+      admin_cidrs_v6 = "\${[for c in local.admin_cidrs : c if strcontains(c, \":\")]}";
+    };
+  };
 }

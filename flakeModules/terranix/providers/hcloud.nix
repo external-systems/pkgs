@@ -1,21 +1,36 @@
-# Hetzner Cloud for one stack: `infra.hcloud.enable = true;` creates the
-# infra.fleet machines and entries of this stack, plus an admin SSH key
-# and its firewalls, and sets their facts, addresses, teardown checks
-# and the `hcloud` CLI.
-#   hcloud_server        per machine; labels clan, stack and its `labels`
-#   hcloud_firewall      `nodes` for every machine (ICMP, SSH from
+# Hetzner Cloud for one stack: `infra.hcloud.enable = true;` creates what
+# infra.fleet gives this stack among the machines and entries with
+# `provider = "hcloud"`, and sets their facts, addresses, teardown
+# checks and the `hcloud` CLI.
+#
+# Servers (machines with stack = this stack):
+#   hcloud_server        labels clan, stack and the machine's `labels`
+#   hcloud_firewall      `nodes` for every server (ICMP, SSH from
 #                        var.admin_cidrs, firewall.extraRules, the
 #                        stack's publicPorts) and one per machine with
 #                        publicPorts of its own
-#   hcloud_floating_ip   per floating entry; floating-ip moves it
 #   hcloud_ssh_key       `admin`, from var.admin_ssh_public_key
-# Credentials (the stack's .env.schema): HCLOUD_TOKEN,
-# TF_VAR_admin_ssh_public_key, TF_VAR_admin_cidrs (comma-separated).
+# Addresses, two lifecycles (documentation/docs/terranix-design.md):
+#   one lifecycle        (machine.addressStack = null) the server gets
+#                        the addresses Hetzner assigns; its stack writes
+#                        the facts; a destroy leaves nothing
+#   split                (machine.addressStack = this stack)
+#                        hcloud_primary_ip <machine>-v6 and, with ipv4,
+#                        <machine>-v4: kept when the server goes, and
+#                        the facts come from them. The server's stack
+#                        finds them by name and writes no facts
+#   hcloud_floating_ip   per floating entry; floating-ip moves it
+# Outside a test stack the address objects are protected from destroy.
+#
+# Credentials (the stack's .env.schema): HCLOUD_TOKEN, and for a stack
+# with servers TF_VAR_admin_ssh_public_key, TF_VAR_admin_cidrs
+# (comma-separated).
 {
   config,
   lib,
   pkgs,
   stack,
+  test,
   fleet,
   infra,
   ...
@@ -24,8 +39,16 @@
   cfg = config.infra.hcloud;
   everyone = ["0.0.0.0/0" "::/0"];
 
-  inherit (infra.ofStack stack) machines entries;
-  floating = lib.filterAttrs (_: e: e.kind == "floating") entries;
+  mine = lib.filterAttrs (_: o: o.provider == "hcloud");
+  of = infra.ofStack stack;
+  servers = mine of.machines;
+  addressed = mine of.addressed;
+  # Addresses this stack allocates for servers of another lifecycle.
+  allocated = lib.filterAttrs (_: m: m.addressStack == stack) addressed;
+  # Servers that take allocated addresses (from this stack or another).
+  attaching = lib.filterAttrs (_: m: m.addressStack != null) servers;
+  floating = lib.filterAttrs (_: e: e.kind == "floating") (mine of.entries);
+
   publicPorts =
     fleet.stacks.${
       stack
@@ -37,6 +60,8 @@
     clan = fleet.meta.name;
     inherit stack;
   };
+  # Long-lived addresses outlive any one plan: a destroy must be meant.
+  keep = lib.optionalAttrs (!test) {prevent_destroy = true;};
 
   ref = resource: attr: "\${${resource}.${attr}}";
 
@@ -53,22 +78,48 @@
     ++ map (port: rule "udp" port everyone "public UDP") ports.udp;
 
   # Machines whose own services need ports no other node opens.
-  withOwnPorts = lib.filterAttrs (_: m: m.publicPorts.tcp != [] || m.publicPorts.udp != []) machines;
+  withOwnPorts = lib.filterAttrs (_: m: m.publicPorts.tcp != [] || m.publicPorts.udp != []) servers;
+
+  # Hetzner's names for the two architectures.
+  hetznerArch = {
+    x86_64 = "x86";
+    aarch64 = "arm";
+  };
+  archs = lib.unique (map (m: m.arch) (lib.attrValues servers));
+
+  # A primary IP of a split machine: the resource when this stack
+  # allocates it, else looked up by its name.
+  primary = name: family:
+    if allocated ? ${name}
+    then "hcloud_primary_ip.${name}-${family}"
+    else "data.hcloud_primary_ip.${name}-${family}";
 
   hcloud = "${pkgs.hcloud}/bin/hcloud";
 in {
   options.infra.hcloud = {
-    enable = lib.mkEnableOption "Hetzner Cloud servers, floating IPs, firewalls and an admin SSH key for this stack's infra.fleet machines and entries";
+    enable = lib.mkEnableOption "Hetzner Cloud servers, addresses, firewalls and an admin SSH key for this stack's infra.fleet machines and entries";
 
     image = mkOption {
       type = types.str;
       default = "debian-13";
-      description = "Image new servers boot. Changes to it are no drift (ignore_changes): a running server keeps its disk.";
+      description = "Image new servers boot when `orgImage` is off. Changes to it are no drift (ignore_changes): a running server keeps its disk.";
+    };
+
+    orgImage = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Boot the org NixOS image instead of `image`: the newest snapshot
+        of the project labelled `org-image=nixos` for the machine's
+        architecture (org-pkgs' nixos-image-hcloud, uploaded once per
+        project). `clan machines update` then switches the machine in
+        place, with no install and no disk wipe.
+      '';
     };
 
     firewall.extraRules = mkOption {
       default = [];
-      description = "Inbound rules every machine of the stack gets, after ICMP and SSH and before the publicPorts (e.g. WireGuard ranges).";
+      description = "Inbound rules every server of the stack gets, after ICMP and SSH and before the publicPorts (e.g. WireGuard ranges).";
       type = types.listOf (types.submodule {
         options = {
           protocol = mkOption {
@@ -96,43 +147,50 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = fleet != null;
+        message = "stack ${stack}: infra.hcloud needs infra.fleet (its meta.name and machines)";
+      }
+    ];
+
     terraform.required_providers.hcloud = {
       source = "hetznercloud/hcloud";
       version = "~> 1.70";
     };
 
-    assertions = [
-      {
-        assertion = fleet != null;
-        message = "stack ${stack}: infra.hcloud needs infra.fleet (its meta.name, stacks and machines)";
-      }
-    ];
-
     # HCLOUD_TOKEN, read by the provider.
     provider.hcloud = {};
 
-    variable = {
-      admin_ssh_public_key = {
-        type = "string";
-        description = "The admins' SSH public key, the servers' root key (TF_VAR_admin_ssh_public_key).";
-      };
-      admin_cidrs = {
-        type = "string";
-        sensitive = true;
-        description = "Comma-separated CIDRs SSH is open to (TF_VAR_admin_cidrs).";
-      };
+    data = {
+      # The org image per architecture in use.
+      hcloud_image = lib.mkIf cfg.orgImage (lib.listToAttrs (map (arch:
+        lib.nameValuePair "nixos-${arch}" {
+          with_selector = "org-image=nixos";
+          with_architecture = hetznerArch.${arch};
+          most_recent = true;
+        })
+      archs));
+
+      # Addresses another stack allocated for this stack's servers.
+      hcloud_primary_ip = lib.concatMapAttrs (name: m:
+        lib.optionalAttrs (!(allocated ? ${name})) (
+          {"${name}-v6".name = "${name}-v6";}
+          // lib.optionalAttrs m.ipv4 {"${name}-v4".name = "${name}-v4";}
+        ))
+      attaching;
     };
 
-    locals.admin_cidrs = "\${[for c in split(\",\", var.admin_cidrs) : trimspace(c)]}";
-
     resource = {
-      hcloud_ssh_key.admin = {
-        name = "${fleet.meta.name}-admin";
-        public_key = "\${var.admin_ssh_public_key}";
-        inherit labels;
+      hcloud_ssh_key = lib.mkIf (servers != {}) {
+        admin = {
+          name = "${fleet.meta.name}-${stack}-admin";
+          public_key = "\${var.admin_ssh_public_key}";
+          inherit labels;
+        };
       };
 
-      hcloud_firewall =
+      hcloud_firewall = lib.mkIf (servers != {}) (
         {
           nodes = {
             name = "${fleet.meta.name}-${stack}-nodes";
@@ -151,26 +209,53 @@ in {
           inherit labels;
           rule = publicRules m.publicPorts;
         })
-        withOwnPorts;
+        withOwnPorts
+      );
+
+      hcloud_primary_ip = lib.concatMapAttrs (name: m: let
+        address = family: {
+          name = "${name}-${family}";
+          type =
+            if family == "v4"
+            then "ipv4"
+            else "ipv6";
+          inherit (m) location;
+          # The address is the point: it stays when its server goes.
+          auto_delete = false;
+          inherit labels;
+          lifecycle = keep;
+        };
+      in
+        {"${name}-v6" = address "v6";}
+        // lib.optionalAttrs m.ipv4 {"${name}-v4" = address "v4";})
+      allocated;
 
       hcloud_server =
         lib.mapAttrs (name: m: {
           inherit name;
           inherit (m) location;
           server_type = m.type;
-          inherit (cfg) image;
+          image =
+            if cfg.orgImage
+            then ref "data.hcloud_image.nixos-${m.arch}" "id"
+            else cfg.image;
           ssh_keys = [(ref "hcloud_ssh_key.admin" "id")];
           firewall_ids =
             [(ref "hcloud_firewall.nodes" "id")]
             ++ lib.optional (withOwnPorts ? ${name}) (ref "hcloud_firewall.${name}" "id");
-          public_net = {
-            ipv4_enabled = m.ipv4;
-            ipv6_enabled = true;
-          };
+          public_net =
+            {
+              ipv4_enabled = m.ipv4;
+              ipv6_enabled = true;
+            }
+            // lib.optionalAttrs (attaching ? ${name}) (
+              {ipv6 = ref (primary name "v6") "id";}
+              // lib.optionalAttrs m.ipv4 {ipv4 = ref (primary name "v4") "id";}
+            );
           labels = labels // m.labels;
           lifecycle.ignore_changes = ["image" "user_data" "ssh_keys"];
         })
-        machines;
+        servers;
 
       hcloud_floating_ip =
         lib.mapAttrs (name: e: {
@@ -179,36 +264,52 @@ in {
           home_location = e.location;
           inherit labels;
           # floating-ip moves it at run time; tofu never assigns it.
-          lifecycle.ignore_changes = ["server_id"];
+          lifecycle = {ignore_changes = ["server_id"];} // keep;
         })
         floating;
     };
 
     infra = {
+      admin.enable = servers != {};
+      imageArchs = lib.optionals cfg.orgImage archs;
+
+      # The expressions of every address this stack owns: a split
+      # machine's from its primary IPs, the others' from their server.
       addresses =
-        lib.mapAttrs (name: m: {
-          ipv4 =
-            if m.ipv4
-            then ref "hcloud_server.${name}" "ipv4_address"
-            else null;
-          ipv6 = ref "hcloud_server.${name}" "ipv6_address";
-        })
-        machines;
+        lib.mapAttrs (
+          name: m:
+            if allocated ? ${name}
+            then {
+              ipv4 =
+                if m.ipv4
+                then ref "hcloud_primary_ip.${name}-v4" "ip_address"
+                else null;
+              # A primary IPv6 is a /64; the server's own address is its ::1.
+              ipv6 = "\${cidrhost(hcloud_primary_ip.${name}-v6.ip_network, 1)}";
+            }
+            else {
+              ipv4 =
+                if m.ipv4
+                then ref "hcloud_server.${name}" "ipv4_address"
+                else null;
+              ipv6 = ref "hcloud_server.${name}" "ipv6_address";
+            }
+        )
+        addressed;
 
       facts = {
         machines =
-          lib.mapAttrs (name: m: let
-            server = "hcloud_server.${name}";
-          in {
+          lib.mapAttrs (name: m: {
             provider = "hcloud";
-            providerId = ref server "id";
             inherit (m) location;
-            ipv4 = config.infra.addresses.${name}.ipv4;
-            ipv6 = ref server "ipv6_address";
-            ipv6Prefix = ref server "ipv6_network";
+            inherit (config.infra.addresses.${name}) ipv4 ipv6;
+            ipv6Prefix =
+              if allocated ? ${name}
+              then ref "hcloud_primary_ip.${name}-v6" "ip_network"
+              else ref "hcloud_server.${name}" "ipv6_network";
             gateway6 = "fe80::1";
           })
-          machines;
+          addressed;
 
         entries =
           lib.mapAttrs (name: e: let
@@ -216,7 +317,6 @@ in {
           in {
             inherit (e) kind;
             provider = "hcloud";
-            providerId = ref ip "id";
             prefix =
               if e.family == "ipv6"
               then ref ip "ip_network"
@@ -226,8 +326,9 @@ in {
           floating;
       };
 
-      # Every object above carries stack=<stack>.
-      teardownChecks = lib.genAttrs ["server" "firewall" "ssh-key" "floating-ip"] (kind: "${hcloud} ${kind} list -o noheader -l stack=${stack}");
+      # Every object above carries stack=<stack>. A one-lifecycle
+      # server's primary IPs carry no labels and go with the server.
+      teardownChecks = lib.genAttrs ["server" "firewall" "ssh-key" "floating-ip" "primary-ip"] (kind: "${hcloud} ${kind} list -o noheader -l stack=${stack}");
 
       cli.hcloud = hcloud;
     };
