@@ -20,6 +20,9 @@ Four properties follow:
    the PR and the apply follows the merge.
 3. **Applies do not commit.** Rebuilding a server changes no file.
 4. **Test stacks cost nothing when down.** Only the NixOS images stay.
+5. **Clusters grow and shrink by themselves.** tofu builds the frame of
+   a cluster; an autoscaler adds and removes its elastic nodes
+   ([Autoscaling](#autoscaling)).
 
 ## Stacks
 
@@ -89,6 +92,86 @@ there, and `down` removes them. They never reach `main`.
 
 Status: Hetzner Cloud has both lifecycles. AWS has one (test stacks).
 
+## Sites and clusters
+
+A **site** is one provider plus one network zone or region: Hetzner's
+`eu-central` (Helsinki, Falkenstein and Nuremberg together), or one AWS
+region. A provider's private network cannot cross sites.
+
+- **One cluster per site.** Clusters are joined by Cilium Cluster Mesh
+  over the fabric. A Service is local to its cluster by default; an
+  annotation makes it global, with local backends preferred.
+- **One transport.** The host WireGuard fabric (clanServices
+  `routed-fabric`) carries everything. Cilium's own encryption stays
+  off, and so does XDP.
+- **Inside a site** the fabric's links run over the provider's private
+  network. Its range lies outside `10.0.0.0/8`. On Hetzner it is
+  IPv4-only and its MTU is 1450.
+- **Between sites** the links run over public IPv6 between edge nodes.
+  No provider peering product is used.
+- **Every node has a public IPv6.** It is free on Hetzner and AWS.
+  Inbound is closed except what the node's role needs: SSH from the
+  admins' addresses and the links between sites. Only edge nodes have
+  a public IPv4.
+
+A cluster's machines have one of three jobs:
+
+| Machine | Job | Addresses |
+|---|---|---|
+| Edge node | fabric spine, border of the entry, NAT64 gateway. A few small ones per cluster | public IPv4 and IPv6 |
+| Manager | RKE2 server, a fabric leaf | public IPv6, closed |
+| Worker | RKE2 agent, a fabric leaf | public IPv6, closed |
+
+Status: not built. The test bed still runs one cluster over two
+providers with managers as spines and borders. Phase 1 below changes
+that.
+
+## Static and elastic nodes
+
+- **Static nodes** are clan machines: edge nodes, managers and the
+  base workers. They are in the fleet, have facts and clan vars, and
+  are updated in place.
+- **Elastic nodes** are nameless leaves, booted from one NixOS image
+  per node class. They have no clan vars and no facts. They are
+  replaced, never updated in place.
+
+An elastic node joins the fabric by itself. It makes a WireGuard key at
+boot and shows the key and the cluster's join token to the spines of
+its site over the private network. Each spine then adds one link to it.
+Its addresses derive from its private address, which the provider
+vouches for. The design is clanServices `specs/elastic-leaves.md`.
+
+The ingress tier stays on static nodes. Elastic nodes are not backends
+of the edge entry at first.
+
+Status: a proposal, to prove in VM tests (phase 2).
+
+## Autoscaling
+
+**Karpenter is the target on both providers.** Cluster Autoscaler is
+the simpler fallback.
+
+| Who | Owns |
+|---|---|
+| tofu | the frame: network, firewall, image, the autoscaler's credentials, static nodes |
+| The autoscaler | the elastic nodes |
+
+Elastic nodes carry the stack's label, so `teardown-check` finds a
+left-over one.
+
+What this costs:
+
+- A Hetzner cluster runs Hetzner's cloud controller: the community
+  Karpenter provider for Hetzner needs it.
+- An AWS cluster that runs Karpenter puts an IAM role on its nodes
+  (see [Credentials](#credentials)).
+- The join token is in the user data of every elastic node. Pods are
+  blocked from the metadata service.
+
+Status: not built (phase 3). Not yet verified: whether Hetzner's cloud
+controller leaves the node address alone, and Karpenter on AWS outside
+EKS.
+
 ## Images
 
 Every provider boots NixOS, so `clan machines update` switches a
@@ -109,6 +192,10 @@ server.
 One rule for every provider: **a key or token in 1Password.** No IAM
 roles and no OIDC, because they exist for one provider only. Machines
 get no cloud identity; what a machine needs arrives as clan vars.
+
+One exception: an AWS cluster that runs Karpenter. Its elastic nodes
+have no clan vars, so they carry an IAM role, and that role allows as
+little as Karpenter accepts.
 
 - Each environment has its own vault. The management cluster's own
   vault is read from a laptop only.
@@ -141,6 +228,9 @@ An unattended runner never pushes to `main`. A facts change is a PR.
 Drift is detected, not corrected: a scheduled plan reports a
 difference; a person decides.
 
+No runner creates or removes an elastic node: that is the autoscaler's
+work, inside the frame a stack built.
+
 Status: only the dev machine runner exists.
 
 ## Deploys
@@ -159,17 +249,21 @@ Status: not built. It belongs to the clan side.
 
 ## The management cluster
 
-Five RKE2 server nodes on Hetzner Cloud, not spot, each with a public
-IPv4: two in Helsinki, two in Falkenstein, one in Nuremberg. Losing any
-one site leaves three of five, so etcd keeps quorum. Workers come
+Five RKE2 server nodes on Hetzner Cloud, not spot: two in Helsinki,
+two in Falkenstein, one in Nuremberg. The three locations are one
+site (one network zone), so this is one cluster. Losing any one
+location leaves three of five, so etcd keeps quorum. Workers come
 later. Its floating entry lives in Helsinki; Hetzner lets it move
-between the three sites.
+between the three locations.
 
-## Edge entries per provider
+Status: the stacks give each manager a public IPv4 and make it a spine
+and a border. The direction above moves that work to edge nodes and
+makes the managers private leaves (phase 1).
 
-A cluster may have one public entry per provider, each with its own
-public pool. A Service picks its pool, and so the side traffic comes in
-on.
+## Edge entries
+
+Each cluster has one public entry, held by one of its edge nodes. What
+the entry is depends on the cluster's provider.
 
 | | Hetzner Cloud | AWS |
 |---|---|---|
@@ -185,17 +279,35 @@ over the fabric. AWS drops forwarded packets by default: a machine with
 `forwards = true` has that check off. Each AWS border holds an IAM user
 key as a clan var, limited to the calls that move the entry.
 
-**Keeping traffic on one side.** Traffic that leaves AWS is billed, so
-by default a pool's Services are advertised only by the nodes of the
-pool's own region, with the external traffic policy `Local`: AWS
-ingress stays on AWS nodes, Hetzner ingress on Hetzner nodes. A Service
-may opt out; it is then advertised by every node and spreads to every
-backend. Nodes carry region and zone labels (`hcloud-eu-central`,
-`aws-eu-west-3`; the site or availability zone).
+**Keeping traffic on one side.** Traffic that leaves AWS is billed.
+With one cluster per site this needs no extra rule: a Service's
+backends are in its own cluster, with the external traffic policy
+`Local`. Only a Service marked global reaches another site, and it
+prefers local backends.
 
 Status: the entries, their facts and the forwarding switch are built.
-The `aws` provider of floating-ip and the per-region advertisement are
-clanServices work, after a first field cycle.
+The test bed still has both entries in one cluster. The `aws` provider
+of floating-ip is clanServices work.
+
+## Outside machines
+
+A machine that is no cluster node (a database host, an appliance) is a
+**host** in the fleet, on the site's private network. tofu creates it;
+nothing of ours runs inside its OS. It reaches an internal Service pool
+through a provider route to one node. Pods reach it through their
+node's private address.
+
+Status: not built; after phase 3.
+
+## Phases
+
+| Phase | What | Proof |
+|---|---|---|
+| 0 | Live cycles of what is built: both test stacks up, NixOS from the first boot, down clean | done 2026-12-15 |
+| 1 | One cluster per site, Cluster Mesh, the fabric over the private network, private managers behind edge nodes. Layout only, with options that exist | a test cycle |
+| 2 | Elastic leaves: the spec, then the join | VM tests |
+| 3 | Karpenter on Hetzner, then on AWS | a test cycle |
+| later | Outside machines | |
 
 ## Rules that follow
 
