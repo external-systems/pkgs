@@ -147,7 +147,7 @@ and the first `clan machines update` is an ordinary switch.
 
 | Test | Shows |
 |---|---|
-| `checks.<system>.nixos-image-hcloud` (in `nix flake check`) | GPT with the three partitions, root last; GRUB in the boot sector, the BIOS boot partition and the ESP; the root filesystem holds only `/nix/store` and the Nix registration file: no `/etc`, `/root`, `/var`; the size |
+| `nix build .#nixos-image-hcloud-check` (by hand, and by `image-upload` before every upload; not in CI) | GPT with the three partitions, root last; GRUB in the boot sector, the BIOS boot partition and the ESP; the root filesystem holds only `/nix/store` and the Nix registration file: no `/etc`, `/root`, `/var`; the size |
 | `vm-test --remote nixos-image-hcloud` (by hand) | the x86 image boots under legacy BIOS and under UEFI; root SSH over IPv6 with a key served by a fake metadata service, on two IPv6-only networks and one dual-stack network; the root filesystem grows; host keys and machine-id differ per server; NixOS' own GRUB installation replaces the image's and the server boots again |
 
 ## Known limits
