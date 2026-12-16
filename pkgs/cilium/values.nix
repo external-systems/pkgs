@@ -14,8 +14,10 @@
     # kernel, no legacy x_tables). Cilium 1.20 does not start without them
     # under kube-proxy replacement or BPF masquerade, and the L7 proxy
     # needs their TPROXY rules: netkit refuses BPF TPROXY, so this is the
-    # only L7 path.
-    install-iptables-rules = true;
+    # only L7 path. A string: extraConfig goes into the cilium-config
+    # ConfigMap as written, and ConfigMap data holds strings only (a
+    # boolean renders `true` unquoted, which `kubectl apply` refuses).
+    install-iptables-rules = "true";
     # Policies from files on the node (disk-based policies): the agent
     # loads every CiliumNetworkPolicy and CiliumClusterwideNetworkPolicy
     # in this directory and watches it. A guard kept there holds with no

@@ -395,7 +395,7 @@ data:
 # Extra config allows adding arbitrary properties to the cilium config.
 # By putting it at the end of the ConfigMap, it's also possible to override existing properties.
 
-  install-iptables-rules: true
+  install-iptables-rules: "true"
   static-cnp-path: /var/lib/clan-cnp
 
 ---
