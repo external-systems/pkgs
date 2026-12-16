@@ -154,6 +154,14 @@ jobs:
       # nix fetches github: inputs through the API, which ignores git
       # credentials, so the token goes in as nix's access-tokens. Without
       # one, github.token still lifts the anonymous API rate limit.
+      # Ubuntu runners let an unprivileged user namespace exist but give
+      # it no rights (AppArmor). A build that enters one inside the Nix
+      # sandbox then fails (systemd-repart for the NixOS image: "unshare:
+      # write failed /proc/self/uid_map"). The runner is thrown away
+      # after the job.
+      - name: Allow user namespaces in builds
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - uses: cachix/install-nix-action@v32
         with:
           extra_nix_config: |
