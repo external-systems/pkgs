@@ -103,25 +103,35 @@ Org settings → Secrets and variables → Actions:
 |---|---|---|
 | `HEADSCALE_URL` | variable | Headscale's login URL, `https://hs.<domain>` |
 | `ATTIC_URL` | variable | `http://euc-hel-0.<tailnet base domain>:8080`, no trailing slash |
-| `ATTIC_PUBLIC_KEYS` | variable | the caches' public keys, space-separated (`clan vars get euc-hel-0 attic-<instance>-cache-public/public-key` and `...-cache-private/public-key`) |
+| `ATTIC_PUBLIC_KEYS` | variable | the caches' public keys, space-separated (`clan vars get euc-hel-0 attic-cache-public-key/key.pub` and `attic-cache-private-key/key.pub`) |
 | `HEADSCALE_CI_AUTHKEY` | secret, all repos | a reusable, ephemeral pre-auth key tagged `tag:ci` |
-| `ATTIC_PULL_TOKEN` | secret, selected private repos | a token that may pull `private` |
+| `ATTIC_PULL_TOKEN` | secret, the repos that use `private` | the `pull-private` token: pulls `public` and `private` |
 
 Per repo, the environment **`cache-push`** with deployment branches
 `main` and `gh-readonly-queue/main/*`, and its secret
-`ATTIC_PUSH_TOKEN`: a push token for `public` (public repos) or
-`private` (the rest). An environment secret, never a repo or org
+`ATTIC_PUSH_TOKEN`: the `ci-public` token (repos that use `public`) or
+the `ci-private` token (repos that use `private`). An environment secret, never a repo or org
 secret: a PR can change its own `ci.yml`, but it cannot run on a branch
 the environment allows, so it cannot read the push token.
 
-Make the keys and tokens on euc-hel-0 (the home fleet docs):
+The CI key is made on euc-hel-0; the tokens and keys are clan vars of
+the attic service (external-systems/clanServices `specs/attic.md`; the
+home fleet docs, "Tailnet and binary cache"):
 
 ```sh
-headscale preauthkeys create --reusable --ephemeral --tags tag:ci --expiration 8760h --user <id>
-atticd-atticadm make-token --sub ci-public  --validity 1y --pull public --push public
-atticd-atticadm make-token --sub ci-private --validity 1y --pull 'p*' --push private
-atticd-atticadm make-token --sub ci-pull    --validity 1y --pull private
+# on euc-hel-0: the tailnet user's id, then the CI key (90 days)
+headscale users list
+headscale preauthkeys create --reusable --ephemeral --tags tag:ci --expiration 2160h --user <id>
+# in a home checkout (age key from 1Password)
+clan vars get euc-hel-0 attic-cache-tokens/ci-public     # cache-push: ATTIC_PUSH_TOKEN (public)
+clan vars get euc-hel-0 attic-cache-tokens/ci-private    # cache-push: ATTIC_PUSH_TOKEN (private)
+clan vars get euc-hel-0 attic-cache-tokens/pull-private  # org secret ATTIC_PULL_TOKEN
+clan vars get euc-hel-0 attic-cache-public-key/key.pub   # ATTIC_PUBLIC_KEYS
+clan vars get euc-hel-0 attic-cache-private-key/key.pub  # ATTIC_PUBLIC_KEYS
 ```
+
+The tokens expire after a year; regenerate the `attic-cache-tokens`
+generator and set them again.
 
 Without `HEADSCALE_URL`, `ATTIC_URL` and `HEADSCALE_CI_AUTHKEY`, every
 job uses the GitHub Actions cache.
