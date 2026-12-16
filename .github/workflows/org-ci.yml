@@ -1,16 +1,30 @@
 # The external-systems org CI: one reusable workflow every repo calls.
 # Every org repo is a flake with MkDocs + reveal.js docs (pkgs
-# flakeModules.docs, `.#documentation`), so it is the same three jobs
-# everywhere:
+# flakeModules.docs, `.#documentation`). Two jobs:
 #
-#   flake-check  PRs, merge queue, main: `nix flake check` with a warm
-#                store; on main pushes it also builds the docs (a store
-#                hit after the check) and uploads the Pages artifact.
-#   deploy       main pushes, after flake-check: deploy that artifact to
-#                GitHub Pages. `pages: false` skips it and the Pages
-#                build (a repo whose docs must stay unpublished).
-#   release      main pushes, after flake-check: tag and release
-#                <major>.<minor>.<commits since the first commit>.
+#   flake-check  PRs (not drafts), the merge queue, manual runs:
+#                `nix flake check`. The required status check.
+#   publish      pushes to main: the merge queue already checked this
+#                exact commit, so publish verifies that run and only
+#                builds the docs (a cache hit), deploys them to GitHub
+#                Pages and tags the release. Without a passed queue run
+#                (an admin merge) or without attic it runs the full
+#                check first.
+#
+# Main stays safe: the merge queue runs flake-check on the squashed
+# commit on top of main and fast-forwards main to that same commit. No
+# commit reaches main without a passed `nix flake check` of its tree.
+#
+# Binary cache (optional, documentation/docs/ci.md): attic behind the
+# org's Headscale tailnet. With the org variables HEADSCALE_URL and
+# ATTIC_URL and the secret HEADSCALE_CI_AUTHKEY set, each job joins the
+# tailnet as an ephemeral `tag:ci` node and substitutes from attic
+# instead of restoring the GitHub Actions cache. Merge-queue runs push
+# what they built (environment `cache-push`, secret ATTIC_PUSH_TOKEN).
+# Public repos use the cache `public`; private repos, and repos with
+# private inputs (`private-repos`, NIX_GITHUB_TOKEN), use `private`.
+# Attic or the tailnet being down never fails CI: the jobs fall back to
+# the GitHub Actions cache.
 #
 # The caller is templates/default/.github/workflows/ci.yml:
 #
@@ -58,6 +72,7 @@ on:
         description: >-
           Comma-separated repos (no owner) the GitHub App token may read,
           e.g. "secrets". Used only with NIX_APP_CLIENT_ID / NIX_APP_PRIVATE_KEY.
+          A repo with private inputs pushes to the private attic cache.
         type: string
         default: ""
       cachix-name:
@@ -73,7 +88,7 @@ on:
         type: string
         default: '["claude[bot]", "dependabot[bot]", "github-actions[bot]"]'
       gc-max-store-size:
-        description: Store size the cache is GC'd down to before saving.
+        description: Store size the GitHub Actions cache is GC'd down to before saving.
         type: string
         default: 5G
       timeout-minutes:
@@ -91,31 +106,52 @@ on:
         required: false
       CACHIX_AUTH_TOKEN:
         required: false
+      HEADSCALE_CI_AUTHKEY:
+        description: Reusable, ephemeral Headscale pre-auth key tagged tag:ci (org secret).
+        required: false
+      ATTIC_PULL_TOKEN:
+        description: Attic token that may pull the private cache (org secret, private repos only).
+        required: false
+      ATTIC_PUSH_TOKEN:
+        description: >-
+          Attic token that may push to the repo's cache. Set it on the
+          repo's `cache-push` environment, never as a repo or org secret:
+          only main and merge-queue refs may use that environment.
+        required: false
     outputs:
       page_url:
-        value: ${{ jobs.deploy.outputs.page_url }}
+        value: ${{ jobs.publish.outputs.page_url }}
       version:
-        value: ${{ jobs.release.outputs.version }}
+        value: ${{ jobs.publish.outputs.version }}
 
 jobs:
   flake-check:
+    # Drafts skip: a draft cannot merge, and ready_for_review runs it.
+    if: >-
+      github.event_name != 'push' &&
+      !(github.event_name == 'pull_request' && github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       contents: read
       # cache-nix-action purges main's superseded store caches.
       actions: write
-    # PRs: a new push cancels the older run. main: runs queue, so every
-    # push's cache save, deploy and release finishes.
+    # The merge queue may push to attic: only main and gh-readonly-queue
+    # refs may use the cache-push environment and its ATTIC_PUSH_TOKEN.
+    environment: ${{ github.event_name == 'merge_group' && vars.ATTIC_URL != '' && 'cache-push' || '' }}
+    # A new push cancels the older run of the same PR.
     concurrency:
       group: flake-check-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    env:
+    env: &job-env
       HAS_APP: ${{ vars.NIX_APP_CLIENT_ID != '' && secrets.NIX_APP_PRIVATE_KEY != '' }}
       HAS_PAT: ${{ secrets.NIX_GITHUB_TOKEN != '' }}
       HAS_CACHIX: ${{ inputs.cachix-name != '' }}
       MAIN_PUSH: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-      PAGES: ${{ github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.pages }}
+      TAILNET: ${{ vars.HEADSCALE_URL != '' && vars.ATTIC_URL != '' && secrets.HEADSCALE_CI_AUTHKEY != '' }}
+      ATTIC_URL: ${{ vars.ATTIC_URL }}
+      ATTIC_PUBLIC_KEYS: ${{ vars.ATTIC_PUBLIC_KEYS }}
+      ATTIC_CACHE: ${{ (github.event.repository.private || inputs.private-repos != '' || secrets.NIX_GITHUB_TOKEN != '') && 'private' || 'public' }}
     steps:
       # Fail closed for untrusted PR authors. merge_group and push events
       # can only be started by people with write access.
@@ -130,7 +166,8 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      - id: app-token
+      - &app-token
+        id: app-token
         if: env.HAS_APP == 'true'
         uses: actions/create-github-app-token@v3
         with:
@@ -145,7 +182,8 @@ jobs:
       # uv2nix git dependencies (a private org Python library) clone with
       # git's own credentials. Give git the same token, only when there is
       # one beyond github.token (public repos need nothing).
-      - name: Git credentials for private repos
+      - &git-credentials
+        name: Git credentials for private repos
         if: env.HAS_APP == 'true' || env.HAS_PAT == 'true'
         env:
           TOKEN: ${{ steps.app-token.outputs.token || secrets.NIX_GITHUB_TOKEN }}
@@ -154,12 +192,14 @@ jobs:
       # nix fetches github: inputs through the API, which ignores git
       # credentials, so the token goes in as nix's access-tokens. Without
       # one, github.token still lifts the anonymous API rate limit.
-      - uses: cachix/install-nix-action@v32
+      - &install-nix
+        uses: cachix/install-nix-action@v32
         with:
           extra_nix_config: |
             access-tokens = github.com=${{ steps.app-token.outputs.token || secrets.NIX_GITHUB_TOKEN || github.token }}
 
-      - if: env.HAS_CACHIX == 'true'
+      - &cachix
+        if: env.HAS_CACHIX == 'true'
         uses: cachix/cachix-action@v17
         with:
           name: ${{ inputs.cachix-name }}
@@ -167,18 +207,74 @@ jobs:
           # Push only from main; PRs and the merge queue just pull.
           skipPush: ${{ env.MAIN_PUSH != 'true' }}
 
-      # Nix store cache (GitHub Actions cache, 10 GB per repo).
+      # Join the org tailnet as an ephemeral tag:ci node: the policy lets
+      # it reach attic's port and nothing else. Short timeouts, and a
+      # failure only means no attic.
+      - &tailnet
+        id: tailnet
+        if: env.TAILNET == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.HEADSCALE_CI_AUTHKEY }}
+          args: --login-server=${{ vars.HEADSCALE_URL }} --accept-dns=false
+          hostname: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          timeout: 45s
+          retry: "2"
+
+      # Point nix at attic. The runner's DNS stays as it is: the attic
+      # host goes into /etc/hosts with its tailnet address. Nothing here
+      # fails the job; without a reachable attic, enabled stays unset.
+      - &attic
+        id: attic
+        name: Use attic
+        if: steps.tailnet.outcome == 'success'
+        env:
+          TOKEN: ${{ secrets.ATTIC_PUSH_TOKEN || secrets.ATTIC_PULL_TOKEN }}
+        run: |
+          set -u
+          host=${ATTIC_URL#*://}; host=${host%%/*}; host=${host%%:*}
+          ip=$(sudo tailscale ip -4 "${host%%.*}" 2>/dev/null | head -n1) || true
+          if [ -z "$ip" ]; then
+            echo "::warning::attic host ${host%%.*} is not on the tailnet; using the GitHub Actions cache"
+            exit 0
+          fi
+          echo "$ip $host" | sudo tee -a /etc/hosts >/dev/null
+          if ! curl -sf --max-time 10 "$ATTIC_URL/public/nix-cache-info" >/dev/null; then
+            echo "::warning::attic at $ATTIC_URL does not answer; using the GitHub Actions cache"
+            exit 0
+          fi
+          substituters="$ATTIC_URL/public"
+          if [ "$ATTIC_CACHE" = private ] && [ -n "$TOKEN" ]; then
+            printf 'machine %s\npassword %s\n' "$host" "$TOKEN" | sudo tee /etc/nix/netrc >/dev/null
+            sudo chmod 0600 /etc/nix/netrc
+            substituters="$ATTIC_URL/private $substituters"
+            echo "netrc-file = /etc/nix/netrc" | sudo tee -a /etc/nix/nix.conf >/dev/null
+          fi
+          printf '%s\n' \
+            "extra-substituters = $substituters" \
+            "extra-trusted-public-keys = $ATTIC_PUBLIC_KEYS" \
+            "connect-timeout = 5" \
+            "fallback = true" | sudo tee -a /etc/nix/nix.conf >/dev/null
+          sudo systemctl restart nix-daemon
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "Substituting from: $substituters"
+
+      # Without attic: the Nix store from the GitHub Actions cache.
       #   - Key: <os>-<arch>-<locks>-<nix sources>. On a miss, restore the
       #     newest cache with the same locks (inputs identical, only local
       #     code changed), then the newest cache of any lock.
-      #   - Saved only by pushes to main and manual runs. PRs and merge
+      #   - Saved only by publish (main) and manual runs. PRs and merge
       #     groups can read main's cache but would write caches nobody
       #     else can read, which only evicts main's.
       #   - GC'd to gc-max-store-size before saving; older main caches are
       #     purged so one current cache remains.
       #   - ~/.cache/nix rides along: the fetcher cache (unpacked flake
       #     inputs) and the eval cache, so evaluation is warm too.
-      - uses: nix-community/cache-nix-action@v7
+      - &gha-cache
+        if: steps.attic.outputs.enabled != 'true'
+        uses: nix-community/cache-nix-action@v7
         with:
           paths: ~/.cache/nix
           primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/flake.lock', '**/devenv.lock') }}-${{ hashFiles('**/*.nix') }}
@@ -192,77 +288,136 @@ jobs:
           purge-created: 0
           purge-primary-key: never
 
+      - name: Snapshot the store
+        id: snapshot
+        if: >-
+          github.event_name == 'merge_group' &&
+          steps.attic.outputs.enabled == 'true' &&
+          env.ATTIC_PUSH == 'true'
+        env:
+          ATTIC_PUSH: ${{ secrets.ATTIC_PUSH_TOKEN != '' }}
+        run: |
+          find /nix/store -mindepth 1 -maxdepth 1 -printf '%f\n' | sort > "$RUNNER_TEMP/store-before"
+          echo "taken=true" >> "$GITHUB_OUTPUT"
+
       # The repo's flake-check app (org-pkgs flakeModules.default) runs
       # nix flake check and fails on dangerous evaluation warnings
       # (evalWarnings.deny), listing the others; plain nix flake check in
       # a repo that does not have it yet.
       - name: nix flake check
-        run: |
+        run: &flake-check |
           if nix eval --raw ".#apps.$(nix eval --raw --impure --expr builtins.currentSystem).flake-check.program" >/dev/null 2>&1; then
             nix run .#flake-check -- ${{ inputs.check-args }}
           else
             nix flake check ${{ inputs.check-args }}
           fi
 
-      # The check already built the docs, so this is a store hit. Handing
-      # the artifact to deploy saves a runner, a store restore and an
-      # evaluation.
+      # The merge queue pushes what the check added to the store, so the
+      # next PR and main's publish substitute it. attic skips paths
+      # cache.nixos.org already signs. A failed push never fails the job.
+      - name: Push to attic
+        if: steps.snapshot.outputs.taken == 'true'
+        continue-on-error: true
+        env:
+          TOKEN: ${{ secrets.ATTIC_PUSH_TOKEN }}
+        run: |
+          find /nix/store -mindepth 1 -maxdepth 1 -printf '%f\n' | sort > "$RUNNER_TEMP/store-after"
+          comm -13 "$RUNNER_TEMP/store-before" "$RUNNER_TEMP/store-after" \
+            | grep -E '^[0-9a-z]{32}-' | grep -v '\.drv$' \
+            | sed 's|^|/nix/store/|' > "$RUNNER_TEMP/store-new" || true
+          invalid=$(xargs -r nix-store --check-validity --print-invalid < "$RUNNER_TEMP/store-new" || true)
+          if [ -n "$invalid" ]; then
+            grep -vxF -f <(printf '%s\n' "$invalid") "$RUNNER_TEMP/store-new" > "$RUNNER_TEMP/store-push" || true
+          else
+            cp "$RUNNER_TEMP/store-new" "$RUNNER_TEMP/store-push"
+          fi
+          count=$(wc -l < "$RUNNER_TEMP/store-push")
+          echo "New store paths: $count"
+          [ "$count" -gt 0 ] || exit 0
+          attic=$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#attic-client 2>/dev/null \
+            || nix build --no-link --print-out-paths nixpkgs#attic-client)
+          "$attic/bin/attic" login ci "$ATTIC_URL" "$TOKEN" >/dev/null
+          xargs "$attic/bin/attic" push "ci:$ATTIC_CACHE" < "$RUNNER_TEMP/store-push"
+
+  # Main pushes. The merge queue fast-forwarded main to the commit it
+  # checked, so the check is not run again when that run passed and attic
+  # holds its build. Then the docs, Pages and the release, in one runner.
+  publish:
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      # The release tag.
+      contents: write
+      # Reading the queue's runs; cache-nix-action saves and purges.
+      actions: write
+      pages: write
+      id-token: write
+    environment:
+      name: ${{ inputs.pages && 'github-pages' || '' }}
+    # Publishes in commit order; never cancel one mid-publish.
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    env: *job-env
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history: the release's patch number is the commit count.
+          fetch-depth: 0
+          fetch-tags: true
+
+      # A passed merge_group run of this workflow for this exact commit.
+      - id: queue
+        name: Find the merge queue's run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq .total_count || echo 0)
+          if [ "${count:-0}" -gt 0 ]; then
+            echo "The merge queue checked $GITHUB_SHA."
+            echo "checked=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No passed merge queue run for $GITHUB_SHA."
+          fi
+
+      - *app-token
+      - *git-credentials
+      - *install-nix
+      - *cachix
+      - *tailnet
+      - *attic
+      - *gha-cache
+
+      # Skipped only when the queue's passed run built this commit and
+      # attic serves its outputs; otherwise the full check runs here.
+      - name: nix flake check
+        if: steps.attic.outputs.enabled != 'true' || steps.queue.outputs.checked != 'true'
+        run: *flake-check
+
       - name: Build the Pages site
-        if: env.PAGES == 'true'
+        if: inputs.pages
         run: |
           nix build .#documentation --print-build-logs
           # Copy out of the read-only Nix store for the Pages upload.
           cp -rL result _site
           chmod -R u+w _site
-      - if: env.PAGES == 'true'
+      - if: inputs.pages
         uses: actions/upload-pages-artifact@v5
         with:
           path: _site
-
-  deploy:
-    needs: flake-check
-    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.pages
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      pages: write
-      id-token: write
-    # One deployment at a time; never cancel one that is publishing.
-    concurrency:
-      group: pages-deploy
-      cancel-in-progress: false
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    outputs:
-      page_url: ${{ steps.deployment.outputs.page_url }}
-    steps:
       - id: deployment
+        if: inputs.pages
         uses: actions/deploy-pages@v5
 
-  # Tag <major>.<minor>.<git rev-list --count HEAD>: the patch number only
-  # grows, because the ruleset forbids force-pushes to main. Re-running is
-  # safe: an existing tag is left alone. Tags created with GITHUB_TOKEN do
-  # not trigger other workflows.
-  release:
-    needs: flake-check
-    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    # Releases in commit order; never cancel one mid-publish.
-    concurrency:
-      group: release
-      cancel-in-progress: false
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # Full history: the patch number is the commit count.
-          fetch-depth: 0
-          fetch-tags: true
+      # Tag <major>.<minor>.<git rev-list --count HEAD>: the patch number
+      # only grows, because the ruleset forbids force-pushes to main.
+      # Re-running is safe: an existing tag is left alone. Tags created
+      # with GITHUB_TOKEN do not trigger other workflows.
       - id: version
         env:
           MAJOR: ${{ inputs.major }}
