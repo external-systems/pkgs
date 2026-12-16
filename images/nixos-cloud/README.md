@@ -13,7 +13,7 @@ Outputs: `flake-parts/nixos-cloud-image.nix`.
 | `metadata.nix`, `metadata.sh` | NixOS module: first-boot SSH keys, IPv6 and hostname from the metadata service |
 | `image.nix` | NixOS module, image only: the `image.repart` partitions, the first-boot GRUB, the Nix database |
 | `bios-boot.sh` | writes GRUB's BIOS boot code into the image file (x86) |
-| `check.sh` | `checks.nixos-image-hcloud`: what the image holds, read without booting |
+| `check.sh` | `packages.nixos-image-hcloud-check`: what the image holds, read without booting |
 | `upload.sh` | `packages.nixos-image-hcloud-upload` |
 | `fake-metadata.py` | the metadata service of `vm-tests/nixos-image-hcloud.nix` |
 
@@ -97,7 +97,9 @@ so no SSH host keys and no machine-id (both are made on first boot), no
 
 ## Tests
 
-- `nix flake check`: `checks.<system>.nixos-image-hcloud` builds the
+- `nix build .#nixos-image-hcloud-check` (by hand, and by
+  `image-upload` before every upload; not in `nix flake check`, since
+  CI is for checks only and this builds the whole image): builds the
   image and reads it (partition table, ESP, BIOS boot code, root
   filesystem contents, size).
 - `vm-test --remote nixos-image-hcloud`: boots the x86 image under

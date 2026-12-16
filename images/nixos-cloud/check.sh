@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# What `nix flake check` asserts about the built image, without booting
+# What `packages.nixos-image-hcloud-check` asserts about the built image, without booting
 # it: the partition table, the boot code for both firmware kinds, and
 # that the root filesystem holds the Nix store and nothing else (no
 # /etc, so no SSH host keys and no machine-id; no /root, so no user

@@ -194,6 +194,8 @@ in {
             esac
             echo "== building the $arch image"
             image="$(nix build --no-link --print-out-paths --inputs-from . "org-pkgs#packages.$arch-linux.nixos-image-hcloud")"
+            echo "== checking what it holds"
+            nix build --no-link --inputs-from . "org-pkgs#packages.$arch-linux.nixos-image-hcloud-check"
             echo "== uploading it to the project of $stack"
             ${varlock} run --path "$dir/" -- "$upload" "$image" "$hetzner"
           done
