@@ -14,7 +14,8 @@ the shared pieces every external-systems repo builds on.
   matrix, committed manifests and update apps.
 - **Org flake standard**: the flake modules, devenv shell and template every
   repo uses. See [Org flake standard](flake-standard.md).
-- **CI**: the reusable GitHub workflows (flake check, docs deploy,
+- **CI**: the reusable GitHub workflow (flake check on PRs and the merge
+  queue, attic over the tailnet as the cache, docs deploy and
   tagged releases) every repo calls. See [CI](ci.md).
 
 <iframe src="slides/index.html" title="Slide deck"

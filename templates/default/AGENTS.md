@@ -9,7 +9,7 @@ CHANGE ME: one paragraph on what this repo is.
 - `devenv.yaml` + `devenv.lock` + `devenv.nix`: the dev shell. The org shell comes from external-systems/pkgs (`org-pkgs/devenv` in devenv.yaml).
 - `vm-tests/`: NixOS VM tests, one `nixosLib.runTest` module per file (flakeModules.vmTests from org-pkgs). Built as `legacyPackages.<system>.vmTests.<name>`, never in `checks`.
 - `documentation/`: MkDocs site (`docs/*.md`) and reveal.js deck (`slides/slides.md`). The MkDocs config and the deck's index.html are generated.
-- `.github/workflows/ci.yml`: the org standard CI, calling the org-ci reusable workflow in external-systems/pkgs. `nix flake check` on PRs and the merge queue; on main pushes, after it passes, the Pages deploy and the `<major>.<minor>.<commits>` release tag. `.github/rulesets/default.json`: the org branch ruleset (required check `ci / flake-check`).
+- `.github/workflows/ci.yml`: the org standard CI, calling the org-ci reusable workflow in external-systems/pkgs. `nix flake check` on PRs (not drafts) and the merge queue; on main pushes, `publish`: the Pages deploy and the `<major>.<minor>.<commits>` release tag (the queue already checked that commit). Change CI only in pkgs, never here. `.github/rulesets/default.json`: the org branch ruleset (required check `ci / flake-check`).
 - `.vscode/`: nixd (Nix language server) settings, resolved from this flake's own inputs and `debug` options; nixd and alejandra come from the devenv shell.
 
 ## Tool loop

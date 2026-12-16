@@ -7,15 +7,24 @@ every repo on its next run, with no PR per repo.
 
 | Job | Runs on | Does |
 |---|---|---|
-| `ci / flake-check` | PRs, merge queue, pushes to `main` | `nix run .#flake-check` (`nix flake check`, failing on dangerous evaluation warnings; see the flake standard) with a warm Nix store; owns the store cache. On `main` pushes it also builds `.#documentation` (a store hit after the check) and uploads the Pages artifact. |
-| `ci / deploy` | pushes to `main`, after the check, unless `pages: false` | Deploys that artifact to GitHub Pages (docs, deck at `/slides/`). `pages: false` skips the Pages build and deploy, for a repo whose docs must not be published (secrets). |
-| `ci / release` | pushes to `main`, after the check | Tags `<major>.<minor>.<commits>` and publishes a GitHub release with generated notes. |
+| `ci / flake-check` | PRs (not drafts), the merge queue, manual runs | `nix run .#flake-check` (`nix flake check`, failing on dangerous evaluation warnings; see the flake standard). The required status check. In the merge queue it also pushes what it built to attic. |
+| `ci / publish` | pushes to `main` | Finds the merge queue's passed run for this exact commit. With that run and attic, no check: it builds `.#documentation` (a cache hit) and deploys it to GitHub Pages (docs, deck at `/slides/`). Without either (an admin merge, attic down) it runs the full check first. Then it tags `<major>.<minor>.<commits>` and publishes a GitHub release. `pages: false` skips the Pages build and deploy, for a repo whose docs must not be published (secrets). |
 
-Only `flake-check` runs on PRs, other branches and the merge queue.
-`deploy` and `release` run only for pushes to the default branch and only
-after `flake-check` passed. The caller grants the union of the jobs'
-permissions; each job narrows it, so `flake-check`, the only job that runs
-PR code, never holds `contents: write`, `pages` or `id-token`.
+One PR costs one check on the PR and one in the merge queue; `main`
+re-checks nothing it already checked. Drafts run nothing: mark the PR
+ready (`gh pr ready`) to run the check.
+
+**Why `main` stays safe.** The ruleset requires `ci / flake-check` and a
+merge queue. The queue squashes the PR onto the current `main` (and the
+PRs ahead of it), runs `flake-check` on that commit, and fast-forwards
+`main` to the very same commit. So every commit on `main` passed
+`nix flake check` on its own tree, and `publish` checks for that run by
+commit SHA before it skips the check. A skipped draft run cannot help a
+PR merge: drafts cannot merge, and the queue's run is not skipped.
+
+The caller grants the union of the jobs' permissions; each job narrows
+it, so `flake-check`, the only job that runs PR code, never holds
+`contents: write`, `pages` or `id-token`.
 
 ## Adopting it in a repo
 
@@ -45,7 +54,7 @@ for the owner.
 
 ## Versioning
 
-The `release` job tags `<major>.<minor>.<patch>`:
+The `publish` job tags `<major>.<minor>.<patch>`:
 
 - **major** is set by `with: {major: N}` in the caller (default `0`).
   Bump it by hand for a breaking release, and reset `minor` to `0` in
@@ -59,37 +68,96 @@ The `release` job tags `<major>.<minor>.<patch>`:
 
 An existing tag is left alone, so re-running a job is safe.
 
-## Caching, and making hits likely
+## Caching: attic behind the tailnet
 
-The store lives in the GitHub Actions cache (10 GB per repo, least
-recently used evicted) through `nix-community/cache-nix-action`.
+The org's binary cache is attic on euc-hel-0, reachable only over the
+org's Headscale tailnet (external-systems/clanServices `headscale` and
+`attic`; home runs both on euc-hel-0). Runners join the tailnet for the
+length of a job as ephemeral `tag:ci` nodes, and the Headscale policy
+lets `tag:ci` reach attic's port and nothing else.
 
-- **One writer.** Only pushes to `main` (and manual runs) save. A PR can
-  read caches from its base branch and `main`, but a cache it saved could
-  only be read by that same PR, and it would push `main`'s cache out.
+| Run | Pulls from | Pushes to |
+|---|---|---|
+| PR | `public`; a private repo also `private` (with `ATTIC_PULL_TOKEN`) | nothing |
+| merge queue | the same | the repo's cache (`ATTIC_PUSH_TOKEN` from the `cache-push` environment) |
+| `main` (`publish`) | the same | nothing: the queue already pushed this commit's build |
+
+- **Which cache.** `public` for public repos without private inputs.
+  `private` for private repos and for any repo with private inputs
+  (`private-repos` set, or `NIX_GITHUB_TOKEN`): its outputs can hold
+  private values, so they never go to `public`.
+- **What gets pushed.** The store paths the check added (no `.drv`
+  files). attic skips what cache.nixos.org already signs, and
+  deduplicates in chunks.
+- **Never a failure.** A failed tailnet join or an attic that does not
+  answer is a warning: the job falls back to the GitHub Actions cache
+  below and is only slower. A failed push never fails the queue.
+- **The runner's DNS is untouched** (`--accept-dns=false`): the attic
+  host goes into `/etc/hosts` with its tailnet address.
+
+### Setting it up
+
+Org settings → Secrets and variables → Actions:
+
+| Name | Kind | Value |
+|---|---|---|
+| `HEADSCALE_URL` | variable | Headscale's login URL, `https://hs.<domain>` |
+| `ATTIC_URL` | variable | `http://euc-hel-0.<tailnet base domain>:8080`, no trailing slash |
+| `ATTIC_PUBLIC_KEYS` | variable | the caches' public keys, space-separated (`clan vars get euc-hel-0 attic-<instance>-cache-public/public-key` and `...-cache-private/public-key`) |
+| `HEADSCALE_CI_AUTHKEY` | secret, all repos | a reusable, ephemeral pre-auth key tagged `tag:ci` |
+| `ATTIC_PULL_TOKEN` | secret, selected private repos | a token that may pull `private` |
+
+Per repo, the environment **`cache-push`** with deployment branches
+`main` and `gh-readonly-queue/main/*`, and its secret
+`ATTIC_PUSH_TOKEN`: a push token for `public` (public repos) or
+`private` (the rest). An environment secret, never a repo or org
+secret: a PR can change its own `ci.yml`, but it cannot run on a branch
+the environment allows, so it cannot read the push token.
+
+Make the keys and tokens on euc-hel-0 (the home fleet docs):
+
+```sh
+headscale preauthkeys create --reusable --ephemeral --tags tag:ci --expiration 8760h --user <id>
+atticd-atticadm make-token --sub ci-public  --validity 1y --pull public --push public
+atticd-atticadm make-token --sub ci-private --validity 1y --pull 'p*' --push private
+atticd-atticadm make-token --sub ci-pull    --validity 1y --pull private
+```
+
+Without `HEADSCALE_URL`, `ATTIC_URL` and `HEADSCALE_CI_AUTHKEY`, every
+job uses the GitHub Actions cache.
+
+### Fallback: the GitHub Actions cache
+
+Without attic the store lives in the GitHub Actions cache (10 GB per
+repo, least recently used evicted) through
+`nix-community/cache-nix-action`.
+
+- **One writer.** Only `publish` on `main` (and manual runs) save. A PR
+  can read caches from its base branch and `main`, but a cache it saved
+  could only be read by that same PR, and it would push `main`'s cache
+  out. With attic up, nothing is saved here.
 - **Layered keys.** The key is `nix-<os>-<arch>-<hash of locks>-<hash of
   .nix files>`. A miss falls back to the newest cache with the *same
   locks* (identical inputs, only local code changed), then to the newest
-  cache of any lock. Before this, any `.nix` edit fell straight to "newest
-  of anything".
-- **The check hands over the site.** `nix flake check` already builds
-  the docs, so `flake-check` runs `nix build .#documentation` (a store
-  hit) and uploads the Pages artifact; `deploy` only deploys. No second
-  runner, store restore or evaluation.
+  cache of any lock.
 - **Warm evaluation.** `~/.cache/nix` (unpacked flake inputs and the eval
-  cache) is cached with the store, so jobs don't re-extract nixpkgs and
-  every other input before evaluating.
-- **main runs never cancel.** PR runs cancel superseded ones; `main` runs
-  queue, so a quick second push can't kill the run that was saving the
-  cache.
+  cache) is cached with the store.
 - **GC and purge.** The store is GC'd to 5 GB (`gc-max-store-size`)
-  before saving and older `main` caches are purged, leaving one current
-  cache instead of several that evict each other.
-- **Across repos (optional).** The Actions cache is per repo, so `home`
-  rebuilds what `pkgs` already built. A Cachix cache shared by all repos
-  fixes that: create one, add `CACHIX_AUTH_TOKEN` as an org secret and
-  pass `cachix-name: <name>` under `with:`. `main`
-  pushes; PRs only pull.
+  before saving and older `main` caches are purged.
+- **Cachix (optional).** `cachix-name: <name>` under `with:` and
+  `CACHIX_AUTH_TOKEN` as an org secret: `main` pushes, the rest pull.
+
+## Costs
+
+- One job per PR push, one per queue entry, one on `main`; each GitHub
+  job is billed in whole minutes, so `publish` does docs, Pages and the
+  release in one runner.
+- PR runs of the same branch cancel each other; queue and `main` runs
+  never cancel.
+- Public repos run on GitHub's free minutes; the savings that cost money
+  are in the private repos.
+- Batch merges: `min_entries_to_merge_wait_minutes` in the ruleset lets
+  PRs queued close together share one queue run.
 
 ## Private flake inputs
 
@@ -196,7 +264,8 @@ The org-standard branch ruleset for `main`, the one pkgs runs. New repos get it 
 
 - `merge_queue`: auto-merge puts a green PR in the queue, which runs
   `ci / flake-check` (`merge_group` in `ci.yml`) on the PR on top of the
-  current `main` and the PRs ahead of it, then squash-merges. Two PRs that
+  current `main` and the PRs ahead of it, then fast-forwards `main` to
+  exactly that commit; `publish` relies on it. Two PRs that
   pass alone can't break `main` together, and no one has to update a
   branch that fell behind. Squash, because a merge-commit queue conflicts
   with linear history.

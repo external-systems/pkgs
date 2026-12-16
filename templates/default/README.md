@@ -29,9 +29,12 @@ yourself, so `nixd` is on PATH.
 
 `.github/workflows/ci.yml` is the org standard: it calls the `org-ci`
 reusable workflow in [external-systems/pkgs](https://github.com/external-systems/pkgs)
-(see its CI docs page). Pull requests and the merge queue run `nix flake
-check`; pushes to main also deploy the docs to GitHub Pages and tag a
-`<major>.<minor>.<commits>` release, both only after the check passes.
+(see its CI docs page). Pull requests (not drafts) and the merge queue
+run `nix flake check`; pushes to main deploy the docs to GitHub Pages and
+tag a `<major>.<minor>.<commits>` release. main only ever gets the commit
+the merge queue checked. The org's attic cache (over the tailnet) makes
+the checks fast; add the repo's `cache-push` environment (the CI docs
+page).
 
 One-time setup for a new repo:
 
@@ -39,6 +42,13 @@ One-time setup for a new repo:
 # Settings > Pages > Source: GitHub Actions, then the branch ruleset:
 gh api -X POST repos/external-systems/<repo>/rulesets \
   --input .github/rulesets/default.json
+# The attic push environment: main and merge-queue refs only.
+gh api -X PUT repos/external-systems/<repo>/environments/cache-push \
+  --input - <<<'{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'
+for b in main 'gh-readonly-queue/main/*'; do
+  gh api -X POST repos/external-systems/<repo>/environments/cache-push/deployment-branch-policies -f name="$b" -f type=branch
+done
+# then its secret ATTIC_PUSH_TOKEN (the CI docs page)
 ```
 
 Private flake inputs (e.g. external-systems/secrets): give the repo access to
