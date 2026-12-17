@@ -7,19 +7,31 @@ every repo on its next run, with no PR per repo.
 
 | Job | Runs on | Does |
 |---|---|---|
-| `ci / flake-check` | PRs (not drafts), the merge queue, manual runs | `nix run .#flake-check` (`nix flake check`, failing on dangerous evaluation warnings; see the flake standard). The required status check. In the merge queue it also pushes what it built to attic. |
-| `ci / publish` | pushes to `main` | Finds the merge queue's passed run for this exact commit. With that run and attic, no check: it builds `.#documentation` (a cache hit) and deploys it to GitHub Pages (docs, deck at `/slides/`). Without either (an admin merge, attic down) it runs the full check first. Then it tags `<major>.<minor>.<commits>` and publishes a GitHub release. `pages: false` skips the Pages build and deploy, for a repo whose docs must not be published (secrets). |
+| `ci / flake-check` | PRs (not drafts), the merge queue, manual runs | `nix run .#flake-check` (`nix flake check`, failing on dangerous evaluation warnings; see the flake standard). The required status check. In the merge queue it first looks for a passed PR run of the very same git tree and reuses it; otherwise it runs the check and pushes what it built to attic. |
+| `ci / queue` | pushes to `main` | Finds the merge queue's passed run for this exact commit, and whether that run built the check or reused a PR's. |
+| `ci / publish` | pushes to `main` | With the queue's passed run and attic, no check: it builds `.#documentation` (a cache hit) and deploys it to GitHub Pages (docs, deck at `/slides/`). Without either (an admin merge, attic down) it runs the full check first. Then it tags `<major>.<minor>.<commits>` and publishes a GitHub release. `pages: false` skips the Pages build and deploy, for a repo whose docs must not be published (secrets). |
+| `ci / cache-fill` | pushes to `main`, when the queue reused a PR's check | Runs the check on `main` and pushes it to attic, so the next PRs substitute it. Never blocks a merge. |
 
-One PR costs one check on the PR and one in the merge queue; `main`
-re-checks nothing it already checked. Drafts run nothing: mark the PR
-ready (`gh pr ready`) to run the check.
+A PR that is up to date with `main` when it enters the queue is checked
+once, on the PR: the queue's squashed commit has the same git tree, so
+the queue reuses that run (about a minute instead of a full check) and
+`cache-fill` builds it once more on `main`, after the merge, for attic.
+When `main` moved since the PR's last run, or several PRs share one
+queue run, the queue runs the full check. Drafts run nothing: mark the
+PR ready (`gh pr ready`) to run the check.
 
 **Why `main` stays safe.** The ruleset requires `ci / flake-check` and a
 merge queue. The queue squashes the PR onto the current `main` (and the
 PRs ahead of it), runs `flake-check` on that commit, and fast-forwards
-`main` to the very same commit. So every commit on `main` passed
-`nix flake check` on its own tree, and `publish` checks for that run by
-commit SHA before it skips the check. A skipped draft run cannot help a
+`main` to the very same commit. The queue either runs `flake-check` on
+that commit or finds a passed PR run whose commit has the identical git
+tree (the tree id covers every file, `flake.lock` and the workflow
+included, so the check would see exactly the same input). Only a run
+whose `nix flake check` step itself passed counts. So every commit on
+`main` passed `nix flake check` on its own tree, and `publish` checks
+for the queue's run by commit SHA before it skips the check. PR runs
+come only from trusted authors (the "Trusted author" gate), the same
+people who could change the workflow in the queue anyway. A skipped draft run cannot help a
 PR merge: drafts cannot merge, and the queue's run is not skipped.
 
 The caller grants the union of the jobs' permissions; each job narrows
@@ -79,8 +91,9 @@ lets `tag:ci` reach attic's port and nothing else.
 | Run | Pulls from | Pushes to |
 |---|---|---|
 | PR | `public`; a private repo also `private` (with `ATTIC_PULL_TOKEN`) | nothing |
-| merge queue | the same | the repo's cache (`ATTIC_PUSH_TOKEN` from the `cache-push` environment) |
-| `main` (`publish`) | the same | nothing: the queue already pushed this commit's build |
+| merge queue | the same | the repo's cache (`ATTIC_PUSH_TOKEN` from the `cache-push` environment), when it ran the check |
+| `main` (`cache-fill`) | the same | the repo's cache, when the queue reused a PR's check |
+| `main` (`publish`) | the same | nothing |
 
 - **Which cache.** `public` for public repos without private inputs.
   `private` for private repos and for any repo with private inputs
@@ -92,6 +105,11 @@ lets `tag:ci` reach attic's port and nothing else.
 - **Never a failure.** A failed tailnet join or an attic that does not
   answer is a warning: the job falls back to the GitHub Actions cache
   below and is only slower. A failed push never fails the queue.
+- **The fetcher cache.** With attic, `~/.cache/nix` (unpacked flake
+  inputs, the eval cache) still comes from the GitHub Actions cache, keyed
+  by the locks, so inputs are not unpacked again (about 40 s per run on
+  clanServices). `publish` fills and saves it on `main` when the locks
+  change; PRs and the queue only restore it.
 - **The runner's DNS is untouched** (`--accept-dns=false`): the attic
   host goes into `/etc/hosts` with its tailnet address.
 
@@ -145,7 +163,7 @@ repo, least recently used evicted) through
 - **One writer.** Only `publish` on `main` (and manual runs) save. A PR
   can read caches from its base branch and `main`, but a cache it saved
   could only be read by that same PR, and it would push `main`'s cache
-  out. With attic up, nothing is saved here.
+  out. With attic up, only the fetcher cache is saved here (above).
 - **Layered keys.** The key is `nix-<os>-<arch>-<hash of locks>-<hash of
   .nix files>`. A miss falls back to the newest cache with the *same
   locks* (identical inputs, only local code changed), then to the newest
@@ -159,7 +177,8 @@ repo, least recently used evicted) through
 
 ## Costs
 
-- One job per PR push, one per queue entry, one on `main`; each GitHub
+- One job per PR push, one per queue entry, `queue` and `publish` on
+  `main` (plus `cache-fill` when the queue reused a PR's check); each GitHub
   job is billed in whole minutes, so `publish` does docs, Pages and the
   release in one runner.
 - PR runs of the same branch cancel each other; queue and `main` runs

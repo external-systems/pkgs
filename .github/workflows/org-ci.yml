@@ -1,26 +1,37 @@
 # The external-systems org CI: one reusable workflow every repo calls.
 # Every org repo is a flake with MkDocs + reveal.js docs (pkgs
-# flakeModules.docs, `.#documentation`). Two jobs:
+# flakeModules.docs, `.#documentation`). Jobs:
 #
 #   flake-check  PRs (not drafts), the merge queue, manual runs:
-#                `nix flake check`. The required status check.
-#   publish      pushes to main: the merge queue already checked this
-#                exact commit, so publish verifies that run and only
-#                builds the docs (a cache hit), deploys them to GitHub
-#                Pages and tags the release. Without a passed queue run
-#                (an admin merge) or without attic it runs the full
-#                check first.
+#                `nix flake check`. The required status check. In the
+#                merge queue it reuses a passed PR run of the very same
+#                git tree instead of checking again.
+#   queue        pushes to main: finds the merge queue's passed run of
+#                this exact commit, and whether that run built the check
+#                or reused a PR's.
+#   publish      pushes to main: with a passed queue run it only builds
+#                the docs, deploys them to GitHub Pages and tags the
+#                release. Without one (an admin merge) or without attic
+#                it runs the full check first.
+#   cache-fill   pushes to main, when the queue reused a PR's run: runs
+#                the check and pushes it to attic, so the next PRs
+#                substitute it.
 #
-# Main stays safe: the merge queue runs flake-check on the squashed
-# commit on top of main and fast-forwards main to that same commit. No
-# commit reaches main without a passed `nix flake check` of its tree.
+# Main stays safe: the merge queue squashes the PR onto main and
+# fast-forwards main to that same commit. The queue runs flake-check on
+# that commit, or it finds a passed PR run whose commit has the same git
+# tree (the PR was up to date with main, so the tree is byte for byte
+# the one checked). No commit reaches main without a passed
+# `nix flake check` of its tree.
 #
 # Binary cache (optional, documentation/docs/ci.md): attic behind the
 # org's Headscale tailnet. With the org variables HEADSCALE_URL and
 # ATTIC_URL and the secret HEADSCALE_CI_AUTHKEY set, each job joins the
 # tailnet as an ephemeral `tag:ci` node and substitutes from attic
-# instead of restoring the GitHub Actions cache. Merge-queue runs push
-# what they built (environment `cache-push`, secret ATTIC_PUSH_TOKEN).
+# instead of restoring the GitHub Actions cache (only the fetcher cache,
+# ~/.cache/nix, still comes from there). Merge-queue runs that ran the
+# check, and main's cache-fill, push what they built (environment
+# `cache-push`, secret ATTIC_PUSH_TOKEN). PR runs never push.
 # Public repos use the cache `public`; private repos, and repos with
 # private inputs (`private-repos`, NIX_GITHUB_TOKEN), use `private`.
 # Attic or the tailnet being down never fails CI: the jobs fall back to
@@ -166,6 +177,34 @@ jobs:
 
       - uses: actions/checkout@v7
 
+      # The merge queue reuses a passed PR run of the very same tree: the
+      # PR was up to date with main, so the queue's squashed commit is
+      # exactly what that run checked. Any other tree (main moved, several
+      # PRs in one group) runs the full check. Only a run whose
+      # "nix flake check" step itself passed counts (a draft's run passes
+      # with the job skipped).
+      - name: Reuse a passed PR check of this tree
+        id: reuse
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          tree=$(git rev-parse 'HEAD^{tree}')
+          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=pull_request&status=success&per_page=100" \
+            | jq -r --arg t "$tree" '.workflow_runs[] | select(.head_commit.tree_id == $t) | .id') || runs=""
+          for run in $runs; do
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+              | jq '[.jobs[] | select((.name | endswith("flake-check")) and .conclusion == "success") | .steps[] | select(.name == "nix flake check" and .conclusion == "success")] | length') || passed=0
+            if [ "${passed:-0}" -gt 0 ]; then
+              echo "PR run $run passed nix flake check on tree $tree: reused."
+              echo "REUSED=true" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo "No passed PR check of tree $tree: running the check."
+
       - &app-token
         id: app-token
         if: env.HAS_APP == 'true'
@@ -212,7 +251,7 @@ jobs:
       # failure only means no attic.
       - &tailnet
         id: tailnet
-        if: env.TAILNET == 'true'
+        if: env.TAILNET == 'true' && env.REUSED != 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: tailscale/github-action@v4
@@ -261,6 +300,20 @@ jobs:
           echo "enabled=true" >> "$GITHUB_OUTPUT"
           echo "Substituting from: $substituters"
 
+      # With attic: the fetcher cache alone (unpacked flake inputs, the
+      # eval cache) from the GitHub Actions cache, so inputs are not
+      # unpacked again on every run. publish saves it on main.
+      - &fetcher-cache
+        id: fetcher-cache
+        name: Restore the fetcher cache
+        if: steps.attic.outputs.enabled == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/nix
+          key: nix-fetcher-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/flake.lock', '**/devenv.lock') }}
+          restore-keys: |
+            nix-fetcher-${{ runner.os }}-${{ runner.arch }}-
+
       # Without attic: the Nix store from the GitHub Actions cache.
       #   - Key: <os>-<arch>-<locks>-<nix sources>. On a miss, restore the
       #     newest cache with the same locks (inputs identical, only local
@@ -273,7 +326,7 @@ jobs:
       #   - ~/.cache/nix rides along: the fetcher cache (unpacked flake
       #     inputs) and the eval cache, so evaluation is warm too.
       - &gha-cache
-        if: steps.attic.outputs.enabled != 'true'
+        if: steps.attic.outputs.enabled != 'true' && env.REUSED != 'true'
         uses: nix-community/cache-nix-action@v7
         with:
           paths: ~/.cache/nix
@@ -288,10 +341,12 @@ jobs:
           purge-created: 0
           purge-primary-key: never
 
-      - name: Snapshot the store
+      - &snapshot
+        name: Snapshot the store
         id: snapshot
         if: >-
-          github.event_name == 'merge_group' &&
+          (github.event_name == 'merge_group' || github.job == 'cache-fill') &&
+          env.REUSED != 'true' &&
           steps.attic.outputs.enabled == 'true' &&
           env.ATTIC_PUSH == 'true'
         env:
@@ -305,6 +360,7 @@ jobs:
       # (evalWarnings.deny), listing the others; plain nix flake check in
       # a repo that does not have it yet.
       - name: nix flake check
+        if: env.REUSED != 'true'
         run: &flake-check |
           if nix eval --raw ".#apps.$(nix eval --raw --impure --expr builtins.currentSystem).flake-check.program" >/dev/null 2>&1; then
             nix run .#flake-check -- ${{ inputs.check-args }}
@@ -312,10 +368,12 @@ jobs:
             nix flake check ${{ inputs.check-args }}
           fi
 
-      # The merge queue pushes what the check added to the store, so the
-      # next PR and main's publish substitute it. attic skips paths
-      # cache.nixos.org already signs. A failed push never fails the job.
-      - name: Push to attic
+      # The merge queue (and cache-fill) pushes what the check added to
+      # the store, so the next PR and main's publish substitute it. attic
+      # skips paths cache.nixos.org already signs. A failed push never
+      # fails the job.
+      - &push
+        name: Push to attic
         if: steps.snapshot.outputs.taken == 'true'
         continue-on-error: true
         env:
@@ -339,17 +397,52 @@ jobs:
           "$attic/bin/attic" login ci "$ATTIC_URL" "$TOKEN" >/dev/null
           xargs "$attic/bin/attic" push "ci:$ATTIC_CACHE" < "$RUNNER_TEMP/store-push"
 
-  # Main pushes. The merge queue fast-forwarded main to the commit it
-  # checked, so the check is not run again when that run passed and attic
-  # holds its build. Then the docs, Pages and the release, in one runner.
+  # Main pushes: the merge queue's passed run of this exact commit, and
+  # whether it ran the check itself (then attic holds its build) or
+  # reused a PR's run (then cache-fill builds and pushes it).
+  queue:
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      checked: ${{ steps.find.outputs.checked }}
+      built: ${{ steps.find.outputs.built }}
+    steps:
+      - id: find
+        name: Find the merge queue's run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq '.workflow_runs[0].id // empty') || run=""
+          if [ -z "$run" ]; then
+            echo "No passed merge queue run for $GITHUB_SHA."
+            exit 0
+          fi
+          echo "checked=true" >> "$GITHUB_OUTPUT"
+          built=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+            | jq '[.jobs[] | select(.name | endswith("flake-check")) | .steps[] | select(.name == "nix flake check" and .conclusion == "success")] | length') || built=0
+          if [ "${built:-0}" -gt 0 ]; then
+            echo "The merge queue checked $GITHUB_SHA (run $run) and pushed its build."
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "The merge queue reused a PR's check of this tree (run $run)."
+          fi
+
+  # The docs, Pages and the release, in one runner. With a passed queue
+  # run and attic the check is not run again.
   publish:
+    needs: queue
     if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
       # The release tag.
       contents: write
-      # Reading the queue's runs; cache-nix-action saves and purges.
+      # cache-nix-action and the fetcher cache save and purge.
       actions: write
       pages: write
       id-token: write
@@ -370,33 +463,19 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      # A passed merge_group run of this workflow for this exact commit.
-      - id: queue
-        name: Find the merge queue's run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)
-          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq .total_count || echo 0)
-          if [ "${count:-0}" -gt 0 ]; then
-            echo "The merge queue checked $GITHUB_SHA."
-            echo "checked=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No passed merge queue run for $GITHUB_SHA."
-          fi
-
       - *app-token
       - *git-credentials
       - *install-nix
       - *cachix
       - *tailnet
       - *attic
+      - *fetcher-cache
       - *gha-cache
 
-      # Skipped only when the queue's passed run built this commit and
-      # attic serves its outputs; otherwise the full check runs here.
+      # Skipped when the queue passed this commit and attic is up;
+      # otherwise (an admin merge, attic down) the full check runs here.
       - name: nix flake check
-        if: steps.attic.outputs.enabled != 'true' || steps.queue.outputs.checked != 'true'
+        if: steps.attic.outputs.enabled != 'true' || needs.queue.outputs.checked != 'true'
         run: *flake-check
 
       - name: Build the Pages site
@@ -413,6 +492,19 @@ jobs:
       - id: deployment
         if: inputs.pages
         uses: actions/deploy-pages@v5
+
+      # A new lock: unpack every input once (what the check would) and
+      # save the fetcher cache for PRs and the queue (main's caches are
+      # the ones every branch can read).
+      - name: Fill the fetcher cache
+        if: steps.attic.outputs.enabled == 'true' && steps.fetcher-cache.outputs.cache-hit != 'true'
+        run: nix flake archive >/dev/null
+      - name: Save the fetcher cache
+        if: steps.attic.outputs.enabled == 'true' && steps.fetcher-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/nix
+          key: nix-fetcher-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/flake.lock', '**/devenv.lock') }}
 
       # Tag <major>.<minor>.<git rev-list --count HEAD>: the patch number
       # only grows, because the ruleset forbids force-pushes to main.
@@ -438,3 +530,33 @@ jobs:
             --title "${TAG}" \
             --generate-notes \
             --latest
+
+  # The merge queue reused a PR's check, so attic does not hold this
+  # commit's build yet: run the check on main and push it. Main is the
+  # merged code, the same trust as the queue. Never on PRs.
+  cache-fill:
+    needs: queue
+    if: needs.queue.outputs.checked == 'true' && needs.queue.outputs.built != 'true' && vars.ATTIC_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    environment: cache-push
+    # A newer main supersedes an older fill.
+    concurrency:
+      group: cache-fill
+      cancel-in-progress: true
+    env: *job-env
+    steps:
+      - uses: actions/checkout@v7
+      - *app-token
+      - *git-credentials
+      - *install-nix
+      - *tailnet
+      - *attic
+      - *fetcher-cache
+      - *snapshot
+      - name: nix flake check
+        if: steps.attic.outputs.enabled == 'true'
+        run: *flake-check
+      - *push
