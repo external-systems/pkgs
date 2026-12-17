@@ -28,4 +28,6 @@ jobs:
     with:
       major: 0
       minor: 0
+      # TEMPORARY: exercises the sharded path in this PR's run
+      shards: 2
     secrets: inherit

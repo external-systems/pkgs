@@ -5,7 +5,9 @@
 #   flake-check  PRs (not drafts), the merge queue, manual runs:
 #                `nix flake check`. The required status check. In the
 #                merge queue it reuses a passed PR run of the very same
-#                git tree instead of checking again.
+#                git tree instead of checking again. With `shards` > 1 it
+#                runs as N jobs "flake-shard <n>" and flake-check-gate
+#                carries the required name.
 #   queue        pushes to main: finds the merge queue's passed run of
 #                this exact commit, and whether that run built the check
 #                or reused a PR's.
@@ -105,6 +107,13 @@ on:
       timeout-minutes:
         type: number
         default: 90
+      shards:
+        description: >-
+          Split the check over this many parallel runners (1 to 4). Shard
+          0 also evaluates everything and runs the warnings gate; each
+          shard builds every N-th check. 1 keeps one job.
+        type: number
+        default: 1
     secrets:
       NIX_APP_PRIVATE_KEY:
         description: >-
@@ -141,6 +150,14 @@ jobs:
     if: >-
       github.event_name != 'push' &&
       !(github.event_name == 'pull_request' && github.event.pull_request.draft)
+    # One shard: this job is the required check. More: each shard is
+    # "flake-shard <n>" and the job `flake-check-gate` below carries the
+    # required name.
+    name: ${{ inputs.shards > 1 && format('flake-shard {0}', matrix.shard) || 'flake-check' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards == 4 && '[0, 1, 2, 3]' || inputs.shards == 3 && '[0, 1, 2]' || inputs.shards == 2 && '[0, 1]' || '[0]') }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout-minutes }}
     permissions:
@@ -152,7 +169,7 @@ jobs:
     environment: ${{ github.event_name == 'merge_group' && vars.ATTIC_URL != '' && 'cache-push' || '' }}
     # A new push cancels the older run of the same PR.
     concurrency:
-      group: flake-check-${{ github.ref }}
+      group: flake-check-${{ github.ref }}-${{ matrix.shard }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env: &job-env
       HAS_APP: ${{ vars.NIX_APP_CLIENT_ID != '' && secrets.NIX_APP_PRIVATE_KEY != '' }}
@@ -195,8 +212,13 @@ jobs:
           runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=pull_request&status=success&per_page=100" \
             | jq -r --arg t "$tree" '.workflow_runs[] | select(.head_commit.tree_id == $t) | .id') || runs=""
           for run in $runs; do
-            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
-              | jq '[.jobs[] | select((.name | endswith("flake-check")) and .conclusion == "success") | .steps[] | select(.name == "nix flake check" and .conclusion == "success")] | length') || passed=0
+            # every check job of that run passed (one, or each shard and
+            # the gate), and at least one ran the check itself
+            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
+              | jq '[.jobs[] | select(.name | test("flake-(check|shard)"))] as $j
+                    | if ($j | length) > 0 and ($j | all(.conclusion == "success"))
+                      then [$j[].steps[] | select(.name == "nix flake check" and .conclusion == "success")] | length
+                      else 0 end') || passed=0
             if [ "${passed:-0}" -gt 0 ]; then
               echo "PR run $run passed nix flake check on tree $tree: reused."
               echo "REUSED=true" >> "$GITHUB_ENV"
@@ -360,12 +382,42 @@ jobs:
       # (evalWarnings.deny), listing the others; plain nix flake check in
       # a repo that does not have it yet.
       - name: nix flake check
-        if: env.REUSED != 'true'
+        if: env.REUSED != 'true' && inputs.shards <= 1
         run: &flake-check |
           if nix eval --raw ".#apps.$(nix eval --raw --impure --expr builtins.currentSystem).flake-check.program" >/dev/null 2>&1; then
             nix run .#flake-check -- ${{ inputs.check-args }}
           else
             nix flake check ${{ inputs.check-args }}
+          fi
+
+      # Sharded: shard 0 evaluates the whole flake and runs the warnings
+      # gate without building; every shard builds its share of `checks`
+      # (every N-th by name). Together they build what the check builds.
+      - name: nix flake check
+        if: env.REUSED != 'true' && inputs.shards > 1
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          CHECK_ARGS: ${{ inputs.check-args }}
+        run: |
+          sys=$(nix eval --raw --impure --expr builtins.currentSystem)
+          if [ "$SHARD" = 0 ]; then
+            # shellcheck disable=SC2086
+            if nix eval --raw ".#apps.$sys.flake-check.program" >/dev/null 2>&1; then
+              nix run .#flake-check -- --no-build $CHECK_ARGS
+            else
+              nix flake check --no-build $CHECK_ARGS
+            fi
+          fi
+          mapfile -t names < <(nix eval --json ".#checks.$sys" --apply builtins.attrNames | jq -r '.[]')
+          mine=()
+          for i in "${!names[@]}"; do
+            if [ $((i % SHARDS)) -eq "$SHARD" ]; then mine+=(".#checks.$sys.${names[$i]}"); fi
+          done
+          echo "Shard $SHARD of $SHARDS builds ${#mine[@]} of ${#names[@]} checks:"
+          printf '  %s\n' "${mine[@]}"
+          if [ "${#mine[@]}" -gt 0 ]; then
+            nix build --no-link --keep-going --print-build-logs "${mine[@]}"
           fi
 
       # The merge queue (and cache-fill) pushes what the check added to
@@ -397,6 +449,27 @@ jobs:
           "$attic/bin/attic" login ci "$ATTIC_URL" "$TOKEN" >/dev/null
           xargs "$attic/bin/attic" push "ci:$ATTIC_CACHE" < "$RUNNER_TEMP/store-push"
 
+  # The required check when the check is sharded: passes only when every
+  # shard passed. With one shard it is skipped under another name, so it
+  # never stands in for the real check.
+  flake-check-gate:
+    needs: flake-check
+    if: >-
+      always() && inputs.shards > 1 &&
+      github.event_name != 'push' &&
+      !(github.event_name == 'pull_request' && github.event.pull_request.draft)
+    name: ${{ inputs.shards > 1 && 'flake-check' || 'flake-check-gate' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.flake-check.result }}
+        run: |
+          echo "Shards: $RESULT"
+          [ "$RESULT" = success ]
+
   # Main pushes: the merge queue's passed run of this exact commit, and
   # whether it ran the check itself (then attic holds its build) or
   # reused a PR's run (then cache-fill builds and pushes it).
@@ -424,7 +497,7 @@ jobs:
           fi
           echo "checked=true" >> "$GITHUB_OUTPUT"
           built=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
-            | jq '[.jobs[] | select(.name | endswith("flake-check")) | .steps[] | select(.name == "nix flake check" and .conclusion == "success")] | length') || built=0
+            | jq '[.jobs[] | select(.name | test("flake-(check|shard)")) | .steps[] | select(.name == "nix flake check" and .conclusion == "success")] | length') || built=0
           if [ "${built:-0}" -gt 0 ]; then
             echo "The merge queue checked $GITHUB_SHA (run $run) and pushed its build."
             echo "built=true" >> "$GITHUB_OUTPUT"
