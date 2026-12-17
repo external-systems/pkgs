@@ -402,6 +402,9 @@ jobs:
         run: |
           sys=$(nix eval --raw --impure --expr builtins.currentSystem)
           if [ "$SHARD" = 0 ]; then
+            # --no-build realises nothing, also no import-from-derivation:
+            # evaluating every check's drvPath first builds those paths
+            nix eval --json ".#checks.$sys" --apply 'builtins.mapAttrs (_: d: d.drvPath)' >/dev/null
             # shellcheck disable=SC2086
             if nix eval --raw ".#apps.$sys.flake-check.program" >/dev/null 2>&1; then
               nix run .#flake-check -- --no-build $CHECK_ARGS
@@ -412,7 +415,7 @@ jobs:
           mapfile -t names < <(nix eval --json ".#checks.$sys" --apply builtins.attrNames | jq -r '.[]')
           mine=()
           for i in "${!names[@]}"; do
-            if [ $((i % SHARDS)) -eq "$SHARD" ]; then mine+=(".#checks.$sys.${names[$i]}"); fi
+            if [ $((i % SHARDS)) -eq "$SHARD" ]; then mine+=(".#checks.$sys.\"${names[$i]}\""); fi
           done
           echo "Shard $SHARD of $SHARDS builds ${#mine[@]} of ${#names[@]} checks:"
           printf '  %s\n' "${mine[@]}"
