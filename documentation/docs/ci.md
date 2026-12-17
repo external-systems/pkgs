@@ -175,6 +175,28 @@ repo, least recently used evicted) through
 - **Cachix (optional).** `cachix-name: <name>` under `with:` and
   `CACHIX_AUTH_TOKEN` as an org secret: `main` pushes, the rest pull.
 
+## Sharding
+
+A repo with a long check splits it over parallel runners with
+`shards: <2 to 4>` under `with:` in its `ci.yml`
+(external-systems/clanServices uses 3).
+
+- Each shard is a job `ci / flake-shard <n>` that builds every N-th
+  check of `checks.<system>` (by name). Shard 0 also evaluates the whole
+  flake and runs the warnings gate (`nix run .#flake-check -- --no-build`).
+  Together they build what `nix flake check` builds.
+- The job `ci / flake-check` then passes only when every shard passed, so
+  the required check and the ruleset stay as they are. With one shard
+  that job is skipped under another name and never stands in for the
+  real check.
+- Each shard joins the tailnet, substitutes and (in the queue) pushes on
+  its own. The queue's reuse of a PR check needs every check job of that
+  PR run to have passed.
+- Worth it when one runner is the limit: a GitHub runner has 4 vCPUs (2
+  cores) and 16 GB, so parallel checks inside one runner barely help.
+  Public repos pay nothing for the extra runners; private repos pay one
+  more job per shard.
+
 ## Costs
 
 - One job per PR push, one per queue entry, `queue` and `publish` on
