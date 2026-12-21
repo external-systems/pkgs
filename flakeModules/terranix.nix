@@ -13,6 +13,9 @@
 #                                 inspection (nix build .#infra.<stack>.configuration)
 #   legacyPackages.infraOrder     every stack's settings, in apply order
 #                                 (infra.stacks.<s>.dependsOn)
+#   legacyPackages.infraSecrets   per environment, the 1Password items
+#                                 `op-bootstrap <environment>` makes
+#                                 (infra.secrets)
 # With an `infra.fleet` (meta.name set) also
 #   infra.join (read-only)        the join of the fleet and every
 #                                 infra/<stack>/facts.json (./terranix/join.nix);
@@ -80,6 +83,58 @@ in {
       default = discovered != [];
       defaultText = lib.literalMD "`true` when infra/<stack>/default.nix exists";
       description = "OpenTofu stacks from infra/<stack>/ (terranix).";
+    };
+
+    secrets = mkOption {
+      default = {};
+      description = ''
+        Per environment, the 1Password items its tooling reads (the
+        `op://` references of its .env.schema files), for the devenv
+        script `op-bootstrap <environment>`: it makes every missing item
+        and prints no secret. Items that exist are left alone.
+      '';
+      type = types.attrsOf (types.submodule {
+        options = {
+          account = mkOption {
+            type = types.str;
+            example = "my.1password.com";
+            description = "The 1Password account (sign-in address), as in the .env.schema's @initOp.";
+          };
+          vault = mkOption {
+            type = types.str;
+            description = "The vault the items live in.";
+          };
+          items = mkOption {
+            default = {};
+            description = "The items, keyed by title.";
+            type = types.attrsOf (types.submodule {
+              options = {
+                kind = mkOption {
+                  type = types.enum ["passphrase" "password" "age-key" "prompt" "secret-prompt" "key-pair-prompt"];
+                  description = ''
+                    passphrase: 64 random characters (Password, field
+                    `password`). password: 32 characters with upper and
+                    lower case, a digit and one of `-_.+` (Password; fits
+                    Hetzner's storage box policy). age-key: a new age key
+                    (API Credential: `credential` the secret, `public key`
+                    the public half). prompt: a value typed visibly
+                    (API Credential `credential`, concealed).
+                    secret-prompt: the same at a hidden prompt.
+                    key-pair-prompt: an id typed visibly (`username`) and
+                    a secret at a hidden prompt (`credential`), e.g. an
+                    AWS access key.
+                  '';
+                };
+                description = mkOption {
+                  type = types.str;
+                  default = "";
+                  description = "Shown before the item is made (what it is, where the value comes from).";
+                };
+              };
+            });
+          };
+        };
+      });
     };
 
     stacks = mkOption {
@@ -296,6 +351,7 @@ in {
         infra = stacks;
         # Every stack in apply order, for the -all verbs.
         infraOrder = map (name: {inherit name;} // stacks.${name}.settings) ordered;
+        infraSecrets = cfg.secrets;
       };
     };
   };

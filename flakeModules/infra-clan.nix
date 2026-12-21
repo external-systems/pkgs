@@ -1,0 +1,92 @@
+# An infra clan's clan, from its fleet and facts (flakeModules.terranix's
+# infra.join), so the repo writes no inventory by hand:
+#   clan.meta.name            the fleet's meta.name
+#   clan.inventory.machines   every fleet machine with its tags and, once
+#                             its facts exist, its deploy address:
+#                             root@<ipv4, else [ipv6]>, with the admin key
+#                             of its stack's environment
+#                             (?IdentityFile=~/.cache/org-clan-keys/<sha256>.pub
+#                             &IdentitiesOnly=yes&StrictHostKeyChecking=accept-new;
+#                             org-pkgs/devenv/clan puts the file there)
+#   clan.machines.<name>      the provider's NixOS module
+#                             (infra.clan.providerModules; hcloud: org-pkgs
+#                             nixosModules.hcloud-machine), the hostname and
+#                             nixpkgs.hostPlatform from the machine's arch
+# Imports flakeModules.clan. Import next to
+# inputs.clan-core.flakeModules.default and org-pkgs' flakeModules.default.
+{orgInputs}: {
+  config,
+  lib,
+  ...
+}: let
+  inherit (lib) mkOption types;
+  cfg = config.infra.clan;
+  inherit (config.infra) join stacks;
+
+  # The admin key of a machine's stack environment (null: "default").
+  keyOf = m: let
+    env = stacks.${m.stack}.environment or null;
+    name =
+      if env == null
+      then "default"
+      else env;
+  in
+    cfg.adminKeys.${name} or (throw "machine of stack ${m.stack}: no infra.clan.adminKeys.${name} (keys/${name}.pub)");
+
+  address = facts:
+    if facts.ipv4 != null
+    then facts.ipv4
+    else "[${facts.ipv6}]";
+in {
+  imports = [./clan.nix];
+
+  options.infra.clan = {
+    adminKeys = mkOption {
+      type = types.attrsOf types.path;
+      default = {};
+      example = lib.literalExpression "{ prod = ../keys/prod.pub; }";
+      description = ''
+        Per environment (a stack's `environment`; "default" for stacks
+        without one), the admin SSH public key the deploy addresses name.
+        Its private half lives in 1Password, served by its SSH agent. Keep
+        them in keys/ (org-pkgs/devenv/clan copies keys/*.pub where ssh
+        accepts them).
+      '';
+    };
+    providerModules = mkOption {
+      type = types.attrsOf types.deferredModule;
+      default = {hcloud = orgInputs.self.nixosModules.hcloud-machine;};
+      defaultText = lib.literalMD "`{ hcloud = org-pkgs.nixosModules.hcloud-machine; }`";
+      description = "Per provider, the NixOS module every machine of that provider imports.";
+    };
+    machineModules = mkOption {
+      type = types.listOf types.deferredModule;
+      default = [];
+      description = "NixOS modules every machine imports (the repo's own base).";
+    };
+  };
+
+  config = lib.mkIf (config.infra.fleet.meta.name != null) {
+    clan = {
+      meta.name = join.fleet.meta.name;
+
+      inventory.machines = lib.mapAttrs (_: m:
+        {inherit (m.intent) tags;}
+        # Until the first apply there is no address to deploy to.
+        // lib.optionalAttrs (m.facts != null) {
+          deploy.targetHost = "root@${address m.facts}?IdentityFile=~/.cache/org-clan-keys/${builtins.hashFile "sha256" (keyOf m.intent)}.pub&IdentitiesOnly=yes&StrictHostKeyChecking=accept-new";
+        })
+      join.machines;
+
+      machines =
+        lib.mapAttrs (name: m: {
+          imports =
+            [(cfg.providerModules.${m.intent.provider} or (throw "machine ${name}: no infra.clan.providerModules.${m.intent.provider}"))]
+            ++ cfg.machineModules;
+          networking.hostName = name;
+          nixpkgs.hostPlatform = "${m.intent.arch}-linux";
+        })
+        join.machines;
+    };
+  };
+}

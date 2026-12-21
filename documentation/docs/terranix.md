@@ -220,6 +220,12 @@ infra.stacks.clan-test.teardownChecks = pkgs: {
 
 ## Secrets
 
+`infra.secrets.<environment>` declares the 1Password items an
+environment's tooling reads (account, vault, items by kind); the
+owner's `op-bootstrap <environment>` makes the missing ones and prints
+no secret. See [Clan repos](clan.md#1password-items-op-bootstrap).
+
+
 `infra/.env.schema` holds `op://` references only, in a 1Password vault
 named like the repo. Typical: the provider token (`HCLOUD_TOKEN`), the
 state key (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`),

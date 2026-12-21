@@ -23,6 +23,8 @@
 #   env-check [stack]      resolve the stack's .env.schema, values masked
 #   state-check [stack]    prove the state bucket works with the repo's key,
 #                          or for a stack with its environment's key
+#   op-bootstrap <env>     make the environment's missing 1Password items
+#                          (flake: infra.secrets.<env>); the owner runs it
 #
 # Each verb is one call of the flake's tofu-<stack> wrapper, which runs
 # the gates first and then one `varlock run` (one 1Password approval,
@@ -106,9 +108,18 @@ in {
   };
 
   config = {
-    packages = [cfg.varlock pkgs.jq];
+    packages = [cfg.varlock pkgs.jq pkgs.age];
 
     scripts = {
+      # The owner's, never an agent's: it creates 1Password items.
+      op-bootstrap = {
+        description = "op-bootstrap <environment>: make the environment's missing 1Password items (infra.secrets), printing no secret; skips those that exist";
+        exec = ''
+          ${op}
+          ${builtins.readFile ./op-bootstrap.sh}
+        '';
+      };
+
       plan = {
         description = "plan <stack> [tofu args]: preview the changes and save them (encrypted) for apply";
         exec = verb "plan <stack>" "--plan";
