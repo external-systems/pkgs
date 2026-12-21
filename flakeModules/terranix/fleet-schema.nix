@@ -8,7 +8,9 @@
 # `addressStack` gets its public addresses from that stack, allocated
 # once, and its server from `stack`, rebuilt at will with no new facts.
 # Without it (test stacks) the server's stack owns both and a destroy
-# leaves nothing.
+# leaves nothing. A machine whose `addressStack` is its own `stack` keeps
+# both in one stack: the primary IPs are still objects of their own, so
+# a server can be resized or replaced and keep its addresses.
 #
 # A repo adds its own fields by declaring them again, e.g. clan roles on
 # every machine, and may set `labels` from them:
@@ -38,6 +40,31 @@
       default = [];
       example = ["3478"];
       description = "UDP ports (or ranges) the provider firewall opens to everyone on ${what}.";
+    };
+  };
+
+  # How a storage box account is reached. Off by default: a box is
+  # opened per protocol, and only inside the provider's network.
+  access = who: {
+    ssh = mkOption {
+      type = types.bool;
+      default = false;
+      description = "SSH (SFTP, rsync, borg, restic) for ${who}.";
+    };
+    samba = mkOption {
+      type = types.bool;
+      default = false;
+      description = "SMB/CIFS for ${who}.";
+    };
+    webdav = mkOption {
+      type = types.bool;
+      default = false;
+      description = "WebDAV for ${who}.";
+    };
+    external = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Whether ${who} is reachable from outside the provider's network.";
     };
   };
 in {
@@ -74,6 +101,17 @@ in {
       type = types.attrsOf (types.submodule {
         options = {
           publicPorts = ports "every machine of the stack, beyond SSH, ICMP and the provider module's firewall.extraRules";
+          firewalls = mkOption {
+            default = {};
+            example = {
+              web = {
+                tcp = ["80" "443"];
+                udp = ["443"];
+              };
+            };
+            description = "Named firewalls of the stack, each a set of ports open to everyone. A machine joins one by listing its name in `firewalls`; the provider attaches it by label, so a new machine that lists it gets it too.";
+            type = types.attrsOf (types.submodule {options = ports "every machine that lists this firewall";});
+          };
         };
       });
     };
@@ -138,6 +176,12 @@ in {
             description = "Extra provider labels on the server, on top of `clan` and `stack`.";
           };
           publicPorts = ports "this machine only (its own provider firewall), for services it serves from its own addresses";
+          firewalls = mkOption {
+            type = types.listOf name;
+            default = [];
+            example = ["web"];
+            description = "The named firewalls of its stack (`stacks.<stack>.firewalls`) this machine joins.";
+          };
         };
       });
     };
@@ -167,6 +211,76 @@ in {
           location = mkOption {
             type = types.str;
             description = "Provider home location.";
+          };
+        };
+      });
+    };
+
+    storageBoxes = mkOption {
+      default = {};
+      description = "Storage boxes (backup space reached over SSH, SMB or WebDAV), keyed by name. Each box and sub-account takes its password from a stack variable, never from Nix.";
+      type = types.attrsOf (types.submodule {
+        options = {
+          provider = mkOption {
+            type = types.str;
+            example = "hcloud";
+            description = "The provider that holds the box.";
+          };
+          stack = mkOption {
+            type = types.str;
+            description = "The stack that creates the box and writes its facts.";
+          };
+          location = mkOption {
+            type = types.str;
+            example = "fsn1";
+            description = "Provider location.";
+          };
+          type = mkOption {
+            type = types.str;
+            example = "bx11";
+            description = "Provider storage box type.";
+          };
+          access = access "the main account";
+          snapshotPlan = mkOption {
+            default = null;
+            description = "Automatic snapshots, daily at the given UTC time; null: none.";
+            type = types.nullOr (types.submodule {
+              options = {
+                hour = mkOption {
+                  type = types.ints.between 0 23;
+                  description = "Hour (UTC).";
+                };
+                minute = mkOption {
+                  type = types.ints.between 0 59;
+                  default = 0;
+                  description = "Minute (UTC).";
+                };
+                maxSnapshots = mkOption {
+                  type = types.ints.positive;
+                  description = "Snapshots kept; the oldest goes first.";
+                };
+              };
+            });
+          };
+          subaccounts = mkOption {
+            default = {};
+            description = "Sub-accounts, keyed by name, each confined to its own directory of the box.";
+            type = types.attrsOf (types.submodule {
+              options =
+                {
+                  homeDirectory = mkOption {
+                    type = types.strMatching "[a-zA-Z0-9._/-]+";
+                    example = "backup";
+                    description = "The directory of the box the sub-account sees as its root (made when missing).";
+                  };
+                  readonly = mkOption {
+                    type = types.bool;
+                    default = false;
+                    description = "Whether the sub-account may only read.";
+                  };
+                }
+                // access "the sub-account";
+            });
           };
         };
       });

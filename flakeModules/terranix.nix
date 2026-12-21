@@ -170,7 +170,7 @@ in {
       readOnly = true;
       default = join;
       defaultText = lib.literalMD "the join of `infra.fleet` and every `infra/<stack>/facts.json`";
-      description = "fleet, facts, machines, entries, missing, errors, ofStack (./terranix/join.nix). Also the module arg `infra` of every stack.";
+      description = "fleet, facts, machines, entries, storageBoxes, missing, errors, ofStack (./terranix/join.nix). Also the module arg `infra` of every stack.";
     };
 
     fleet = mkOption {
