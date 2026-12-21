@@ -29,6 +29,14 @@ in {
       # tofu-<stack> wrappers (credentials through varlock), offline
       # validate checks, state backend + encryption, state-check.
       terranix = bind ../flakeModules/terranix.nix;
+      # Clan repos (home, infra clans): packages.clan-cli at the repo's
+      # clan-core pin and checks.machine-<name> (org.clan.machineChecks).
+      # Not in default: only clan repos import it.
+      clan = ../flakeModules/clan.nix;
+      # Infra clans: the clan inventory and machines from the fleet and
+      # facts (infra.join), deploy addresses naming the admin key per
+      # environment, the provider's NixOS module. Brings `clan`.
+      infra-clan = bind ../flakeModules/infra-clan.nix;
       # treefmt + docs + vmTests + python + terranix + checks.lock-sync + apps.sync-locks +
       # docs as checks: the one import every repo's flake.nix needs
       # (inputs.org-pkgs.flakeModules.default).

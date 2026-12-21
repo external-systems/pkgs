@@ -1,0 +1,105 @@
+# Clan repos
+
+What every clan repo (home, the infra clans) shares, so a repo holds
+only its own machines, intent and values.
+
+| Piece | Gives | Who imports it |
+|---|---|---|
+| `flakeModules.clan` | `packages.clan-cli` at the repo's own `clan-core` pin; `checks.machine-<name>` with `org.clan.machineChecks = true` | every clan repo |
+| `flakeModules.infra-clan` | the clan from the fleet and facts: `clan.meta.name`, every machine with its tags and deploy address, the provider's NixOS module; brings `flakeModules.clan` | infra clans |
+| `nixosModules.hcloud-machine` | a Hetzner Cloud machine that booted the org image: the image's disk, boot and metadata module, flakes on | given by `infra-clan` to every `provider = "hcloud"` machine |
+| `org-pkgs/devenv/clan` | the `clan` and `deploy` scripts, the clan-cli build and completion, the admin key copies, the `clan vars check` pre-push hook | every clan repo (`devenv.yaml`) |
+
+## An infra clan's flake
+
+```nix
+# flake.nix
+imports = [
+  inputs.org-pkgs.flakeModules.default
+  inputs.org-pkgs.flakeModules.infra-clan
+  inputs.clan-core.flakeModules.default
+  (inputs.import-tree ./flake-parts)
+];
+```
+
+```nix
+# flake-parts/infra.nix (with infra.fleet, infra.state, infra.stacks)
+infra.clan = {
+  adminKeys.prod = ../keys/prod.pub;   # per stack environment
+  machineModules = [../modules/base.nix];  # optional: the repo's own base
+};
+org.clan.machineChecks = true;
+```
+
+The deploy address of a machine is `root@<ipv4, else [ipv6]>` from its
+facts, with `IdentityFile=~/.cache/org-clan-keys/<sha256 of the key
+file>.pub&IdentitiesOnly=yes&StrictHostKeyChecking=accept-new`. Every
+clan command (`clan ssh`, `clan vars upload`, `clan machines update`)
+and `deploy` read it, so they offer the one admin key. No address is
+written by hand.
+
+## Admin keys and the 1Password agent
+
+- The admin key's private half lives in 1Password; its public half is
+  `keys/<environment>.pub` in the repo (public by nature).
+- The 1Password SSH agent offers keys only from the vaults its
+  `~/.config/1Password/ssh/agent.toml` lists (home manages it); a vault
+  of another account needs `account = "..."`. A key the agent does not
+  hold looks like a hang: `Server accepts key`, then no prompt.
+- The agent holds more keys than sshd's `MaxAuthTries` (6), so every
+  connection names one key with `IdentitiesOnly`. ssh ignores a key
+  file others can read, so `devenv/clan` copies each `keys/*.pub` to
+  `~/.cache/org-clan-keys/<sha256>.pub` with mode 0600 on entry.
+- By hand: `ssh -o IdentitiesOnly=yes -i ~/.cache/org-clan-keys/<sha256>.pub root@<address>`,
+  or a `Host` block by name in home (never by address in a public repo).
+
+## deploy
+
+```sh
+deploy <machine>...            # build, vars upload, nixos-rebuild boot, reboot, check
+deploy --switch <machine>...   # build, clan machines update (no reboot), check
+```
+
+Per machine, one at a time, in the order given:
+
+1. Build its system here (attic as cache). A failure stops before
+   anything changes.
+2. Default: `clan vars upload`, `nixos-rebuild boot` built here, reboot,
+   wait for a new boot id. `--switch`: `clan machines update
+   --build-host localhost` (vars upload and switch).
+3. Check `/run/current-system` is the system just built; otherwise stop
+   before the next machine.
+
+Use the default for the first deploy of a machine that booted the org
+image, the kernel, the boot loader, the network, and when in doubt;
+`--switch` for a service, a package or a setting. `deploy` refuses to
+reboot the machine it runs on (`--switch` it, then reboot yourself).
+Never `clan machines install` on a machine that booted the org image: it
+formats the disk.
+
+## 1Password items: op-bootstrap
+
+A terranix repo declares the items each environment's `.env.schema`
+reads, and the owner makes the missing ones with one command:
+
+```nix
+infra.secrets.prod = {
+  account = "example.1password.com";
+  vault = "Hetzner";
+  items = {
+    tofu-state-passphrase.kind = "passphrase";
+    hetzner-storagebox.kind = "password";
+    clan-sops-age.kind = "age-key";
+    admin-cidrs = { kind = "prompt"; description = "Comma-separated CIDRs SSH is open to"; };
+    aws-s3-tfstate = { kind = "key-pair-prompt"; description = "The state IAM user's access key"; };
+  };
+};
+```
+
+```sh
+op-bootstrap prod
+```
+
+It prints no secret: generated values go through jq into `op item create`
+on stdin; typed secrets are read at a hidden prompt. Items that exist are
+left alone. Agents never run it (they never create items).

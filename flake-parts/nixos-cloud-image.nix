@@ -11,7 +11,17 @@
   dir = ../images/nixos-cloud;
   modules = [(dir + "/disk.nix") (dir + "/metadata.nix")];
 in {
-  flake.nixosModules.hcloud-image.imports = modules;
+  flake.nixosModules = {
+    hcloud-image.imports = modules;
+    # A clan machine on Hetzner Cloud that booted the org image: the
+    # image's own module (its disk, boot loader and metadata, so the
+    # system switches the running disk; never a disko layout) and flakes.
+    # flakeModules.infra-clan gives it to every hcloud machine.
+    hcloud-machine = {
+      imports = modules;
+      nix.settings.experimental-features = ["nix-command" "flakes"];
+    };
+  };
 
   perSystem = {
     pkgs,
