@@ -8,7 +8,7 @@ only its own machines, intent and values.
 | `flakeModules.clan` | `packages.clan-cli` at the repo's own `clan-core` pin; `checks.machine-<name>` with `org.clan.machineChecks = true` | every clan repo |
 | `flakeModules.infra-clan` | the clan from the fleet and facts: `clan.meta.name`, every machine with its tags and deploy address, the provider's NixOS module; brings `flakeModules.clan` | infra clans |
 | `nixosModules.hcloud-machine` | a Hetzner Cloud machine that booted the org image: the image's disk, boot and metadata module, flakes on | given by `infra-clan` to every `provider = "hcloud"` machine |
-| `org-pkgs/devenv/clan` | the `clan` and `deploy` scripts, the clan-cli build and completion, the admin key copies, the `clan vars check` pre-push hook | every clan repo (`devenv.yaml`) |
+| `org-pkgs/devenv/clan` | the `clan` and `deploy` scripts, the clan-cli build and completion, the admin key copies, `clan vars check` as part of `check` (and so of the `pre-push` hook) | every clan repo (`devenv.yaml`) |
 
 ## An infra clan's flake
 

@@ -18,7 +18,7 @@
 # name flakeModules.infra-clan writes into each deploy address: ssh
 # ignores a key file others can read, and the 1Password agent holds more
 # keys than sshd lets a client try, so every address names its one key.
-# A pre-push hook runs `clan vars check`.
+# `check`, and with it the org pre-push hook, runs `clan vars check`.
 {
   config,
   lib,
@@ -60,16 +60,12 @@ in {
       };
     };
 
-    # A push with missing or stale clan vars fails here (CI only checks
-    # that the files exist). An absolute path: agents push from a plain
-    # shell.
-    git-hooks.hooks.clan-vars-check = {
-      enable = true;
-      name = "clan vars check";
-      entry = "${clanCli} vars check";
-      pass_filenames = false;
-      stages = ["pre-push"];
-    };
+    # Missing or stale clan vars fail `check`, and so the org pre-push
+    # hook (`checks.clan-vars-present` only sees that the files exist).
+    # One place: no hook of its own, which would run it a second time
+    # on every push. An absolute path: agents push from a plain shell;
+    # it needs no key.
+    org.check.extraCommands = ["${clanCli} vars check"];
 
     enterShell = ''
       export CLAN_DIR="$DEVENV_ROOT"

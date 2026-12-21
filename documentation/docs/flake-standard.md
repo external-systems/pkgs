@@ -131,16 +131,17 @@ before the input is there), then the two lines and `devenv shell -- true`.
 A repo adds its own hooks in `devenv.nix`:
 
 ```nix
-git-hooks.hooks.clan-vars-check = {
+git-hooks.hooks.my-lint = {
   enable = true;
-  entry = "clan vars check";
+  entry = "my-lint";
   pass_filenames = false;
-  stages = ["pre-push"];
+  stages = ["pre-commit"];
 };
 ```
 
-Keep hooks fast (seconds): a full `check` belongs before the push, not in
-a hook.
+Keep a repo's own hooks fast (seconds). A gate that needs the network
+or the repo's CLI goes into `org.check.extraCommands` instead: `check`
+runs it, and so does the `pre-push` hook, once per tree.
 
 **Worktrees.** Git keeps hooks in the clone's `.git/hooks`, so every
 worktree runs the same hooks, but each reads its own
