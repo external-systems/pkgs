@@ -39,7 +39,7 @@ nix flake init -t github:external-systems/pkgs
 | `flakeModules.python` | uv2nix for repos with `pyproject.toml` + `uv.lock`: packages versioned `<major>.<minor>.<commits>`, apps, checks (pytest, ty, uv-lock, version), ruff in treefmt, the `python-cli` VM test. See [Python](python.md) |
 | `flakeModules.terranix` | OpenTofu stacks from `infra/<stack>/default.nix`: `tofu-<stack>` wrappers through varlock, offline validate checks, state backend and encryption, `state-check`. See [Terranix](terranix.md) |
 | `flakeModules.default` | treefmt, docs, vmTests, python, terranix, `checks.lock-sync`, `checks.git-hooks`, `apps.sync-locks`, `apps.flake-check` (the evaluation-warning gate, below), and the docs and slides builds as checks |
-| `devenv/` (imported by `devenv.yaml`) | the org shell: `fmt`, `check`, `sync-locks`, `docs`, `slides`, `vm-test`, `worktree` scripts, the `fmt` git hook (below), `devenv up` docs + slides processes, `devenv test` gates |
+| `devenv/` (imported by `devenv.yaml`) | the org shell: `fmt`, `check`, `sync-locks`, `docs`, `slides`, `vm-test`, `worktree`, `gh-prefetch` scripts, the `fmt` git hook (below), `devenv up` docs + slides processes, `devenv test` gates |
 | `devenv/python/` (`org-pkgs/devenv/python`) | Python repos: the editable uv2nix venv, `uv`, `ruff`, `ty`, the uv settings. See [Python](python.md) |
 | `devenv/terranix/` (`org-pkgs/devenv/terranix`) | Repos with stacks: `plan`, `apply` (gated), `facts`, `tofu`, `env-check`, `state-check`. See [Terranix](terranix.md) |
 | `templates.default` | the whole layout for a new repo |
@@ -59,6 +59,34 @@ inputs, so a repo declares neither. They add two small nodes to every
 | `devenv test` | treefmt check and lock sync, no VMs |
 | `sync-locks` | after `nix flake update org-pkgs`: re-pin `devenv.lock` |
 | `vm-test` | NixOS VM tests: `--list`, `<name>`, `--all [--serial]` (side by side within `vmTests.parallel`), `--remote`, `--rebuild`, `--resume`, `--check`, `--driver`. Never in CI |
+| `gh-prefetch <source.drv>...` | a GitHub source a build cannot download (HTTP 429): fetched with the read-only token `github-public-read` (1Password, Private) over the API, added under the derivation's own hash. See below |
+
+### GitHub rate limits: gh-prefetch
+
+Sources from GitHub (`fetchFromGitHub`, `fetchurl` of a github.com URL)
+are downloaded by curl inside the build sandbox, with no token: Nix's
+`access-tokens` and `netrc-file` cover flake inputs and substituters,
+not these. GitHub limits them per address, and a big archive (a kernel)
+can hit HTTP 429 on a dev machine and on the remote builder alike.
+
+1. Most sources never reach GitHub: attic's `dev` cache holds every path
+   a dev machine or euc-hel-0 has built or fetched (watch-store), so a
+   source is downloaded once for the org.
+2. For the first download that fails with 429, take the source `.drv`
+   from the error (`Cannot build '/nix/store/...-source.drv'`) and run
+   `gh-prefetch <that .drv>`. It reads the token through varlock
+   (`devenv/gh-prefetch.env.schema`, one approval), downloads archives
+   over `api.github.com` (an account's limit), and runs `nix store
+   prefetch-file --expected-hash` with the derivation's own hash: a file
+   that does not match is refused, so the token cannot change what is
+   built. watch-store then pushes the path to attic.
+3. Rebuild; with `--max-jobs 0` the remote builder gets the path from
+   this store.
+
+The token: fine-grained, resource owner the owner's user, no repository
+access and no permissions (it still reads every public repository, with
+an account's limit); item `github-public-read`, field `credential`. It is
+sent to GitHub hosts only.
 
 ## Git hooks
 

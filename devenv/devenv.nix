@@ -92,6 +92,18 @@
         exec = ''nix run .#vm-test -- "$@"'';
         description = "Run NixOS VM tests (vm-test --help)";
       };
+      # A GitHub source a build cannot download (HTTP 429): fetched with
+      # the read-only token github-public-read and added under the hash
+      # the derivation expects.
+      gh-prefetch = {
+        exec = ''
+          if [ -x /run/wrappers/bin/op ]; then export PATH="/run/wrappers/bin:$PATH"; fi
+          export GH_PREFETCH_SCHEMA=${./gh-prefetch.env.schema}
+          export PATH="${pkgs.lib.makeBinPath [(pkgs.callPackage ../pkgs/varlock/package.nix {}) pkgs.curl pkgs.jq]}:$PATH"
+          ${builtins.readFile ./gh-prefetch.sh}
+        '';
+        description = "gh-prefetch <source.drv>...: add a GitHub source a build cannot download (HTTP 429), fetched with the read-only token github-public-read, under the derivation's own hash";
+      };
       # The clone stays on main; each PR branch gets its own worktree.
       worktree = {
         exec = builtins.readFile ./worktree.sh;
