@@ -90,7 +90,17 @@ test stack creates and destroys addresses with its servers. Its facts
 are written into the cycle's own checkout, the tests evaluate from
 there, and `down` removes them. They never reach `main`.
 
-Status: Hetzner Cloud has both lifecycles. AWS has one (test stacks).
+**Own addresses in one stack.** A production stack small enough to
+apply as a whole (a few static servers) may hold both: each machine
+sets `addressStack` to its own `stack`. Its primary IPs are still
+objects of their own, so a resize or a new server keeps the addresses
+and changes no facts; delete protection (`deleteProtection.enable`)
+stands in for the address stack's separate blast radius. The apply
+and its new facts land on the change's own PR branch, so one PR
+carries both.
+
+Status: Hetzner Cloud has both lifecycles and own addresses in one
+stack. AWS has one lifecycle (test stacks).
 
 ## Sites and clusters
 

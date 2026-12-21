@@ -1,7 +1,8 @@
 # Schema of infra/<stack>/facts.json: what a provider assigned, written
 # by `apply` from the stack's one OpenTofu output, `facts` (the provider
 # modules in ./providers set it). The same shape for every provider, and
-# only what Nix needs at evaluation: addresses and prefixes. No ids (a
+# only what Nix needs at evaluation: addresses and prefixes, and the
+# login (host and user) of each storage box account. No ids (a
 # service that needs its own id reads the provider's metadata at run
 # time) and no free-form keys: anything not declared here fails
 # evaluation, so a stray (or secret) output never reaches a consumer
@@ -11,6 +12,18 @@
   ipv6 = types.strMatching "[0-9a-f:]+";
   ipv6Prefix = types.strMatching "[0-9a-f:]+/[0-9]{1,3}";
   prefix = types.strMatching "[0-9a-f:.]+/[0-9]{1,3}";
+  # How a storage box account is reached: no password, which stays in
+  # the stack's credentials.
+  login = {
+    server = mkOption {
+      type = types.strMatching "[a-z0-9.-]+";
+      description = "Host name the account is reached at.";
+    };
+    username = mkOption {
+      type = types.strMatching "[a-z0-9-]+";
+      description = "The account's user name.";
+    };
+  };
 in {
   options = {
     machines = mkOption {
@@ -78,6 +91,30 @@ in {
             description = "The machine a routed entry is fixed to; null for a floating entry, whose holder floating-ip decides at run time.";
           };
         };
+      });
+    };
+
+    storageBoxes = mkOption {
+      default = {};
+      description = "Per storage box, keyed like infra.fleet.storageBoxes.";
+      type = types.attrsOf (types.submodule {
+        options =
+          {
+            provider = mkOption {
+              type = types.str;
+              description = "Provider that holds the box.";
+            };
+            location = mkOption {
+              type = types.str;
+              description = "Provider location of the box.";
+            };
+            subaccounts = mkOption {
+              default = {};
+              description = "Per sub-account, keyed like the fleet's.";
+              type = types.attrsOf (types.submodule {options = login;});
+            };
+          }
+          // login;
       });
     };
   };

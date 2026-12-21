@@ -5,14 +5,42 @@
 #   prod-addresses  the addresses of fx-p0 and the entry `front`
 #   prod-servers    the server of fx-p0, which attaches them
 #   aws-test        two spot machines on AWS (one IPv6-only)
+#   prod-static     one protected stack: two servers with their own
+#                   primary IPs, a named firewall `web`, a floating
+#                   IPv4 and a storage box with a sub-account
 {
   meta.name = "fixture";
   dns = {
     zone = "example.org";
     aliases.www = "fx-m0";
   };
-  stacks.fleet-test.publicPorts.tcp = ["443"];
+  stacks = {
+    fleet-test.publicPorts.tcp = ["443"];
+    prod-static.firewalls.web = {
+      tcp = ["80" "443"];
+      udp = ["443"];
+    };
+  };
   machines = {
+    fx-s0 = {
+      provider = "hcloud";
+      stack = "prod-static";
+      addressStack = "prod-static";
+      location = "fsn1";
+      type = "cx53";
+      ipv4 = true;
+      role = "server";
+      firewalls = ["web"];
+    };
+    fx-s1 = {
+      provider = "hcloud";
+      stack = "prod-static";
+      addressStack = "prod-static";
+      location = "fsn1";
+      type = "cx53";
+      ipv4 = true;
+      role = "server";
+    };
     fx-m0 = {
       provider = "hcloud";
       stack = "fleet-test";
@@ -89,6 +117,29 @@
       kind = "floating";
       family = "ipv4";
       location = "fsn1";
+    };
+    static4 = {
+      provider = "hcloud";
+      stack = "prod-static";
+      kind = "floating";
+      family = "ipv4";
+      location = "fsn1";
+    };
+  };
+  storageBoxes.backup = {
+    provider = "hcloud";
+    stack = "prod-static";
+    location = "fsn1";
+    type = "bx11";
+    access.ssh = true;
+    snapshotPlan = {
+      hour = 3;
+      maxSnapshots = 10;
+    };
+    subaccounts.k8s = {
+      homeDirectory = "k8s";
+      ssh = true;
+      samba = true;
     };
   };
 }

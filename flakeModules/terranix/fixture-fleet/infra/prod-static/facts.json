@@ -1,0 +1,43 @@
+{
+  "entries": {
+    "static4": {
+      "kind": "floating",
+      "prefix": "192.0.2.90/32",
+      "provider": "hcloud"
+    }
+  },
+  "machines": {
+    "fx-s0": {
+      "gateway6": "fe80::1",
+      "ipv4": "192.0.2.30",
+      "ipv6": "2001:db8:3::1",
+      "ipv6Prefix": "2001:db8:3::/64",
+      "location": "fsn1",
+      "privateIpv4": "172.22.0.2",
+      "provider": "hcloud"
+    },
+    "fx-s1": {
+      "gateway6": "fe80::1",
+      "ipv4": "192.0.2.31",
+      "ipv6": "2001:db8:4::1",
+      "ipv6Prefix": "2001:db8:4::/64",
+      "location": "fsn1",
+      "privateIpv4": "172.22.0.3",
+      "provider": "hcloud"
+    }
+  },
+  "storageBoxes": {
+    "backup": {
+      "location": "fsn1",
+      "provider": "hcloud",
+      "server": "u1.example.org",
+      "subaccounts": {
+        "k8s": {
+          "server": "u1-sub1.example.org",
+          "username": "u1-sub1"
+        }
+      },
+      "username": "u1"
+    }
+  }
+}

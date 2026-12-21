@@ -105,6 +105,7 @@
     addressStack = fleetStackOf "prod-addresses" false;
     serverStack = fleetStackOf "prod-servers" false;
     awsFleetStack = fleetStackOf "aws-test" true;
+    staticStack = fleetStackOf "prod-static" false;
     # DNS without a zone fails with the module's own message.
     noZone =
       builtins.tryEval
@@ -128,6 +129,34 @@
       })
       .configuration
       .drvPath;
+    # deleteProtection on a test stack, and a machine that joins a
+    # firewall its stack lacks, fail with the module's message.
+    evalStatic = name: test: fleet': module:
+      builtins.tryEval
+      (tl.mkStack {
+        inherit pkgs name test module;
+        state = localState;
+        envSchemaDir = "infra";
+        extraArgs = {
+          fleet = fleet';
+          infra = tl.mkJoin {
+            inherit lib;
+            fleet = fleet';
+            root = "${fixtureFleet}/infra";
+          };
+        };
+      })
+      .configuration
+      .drvPath;
+    protectedTest = evalStatic "prod-static" true fleet {
+      infra.hcloud = {
+        enable = true;
+        deleteProtection.enable = true;
+      };
+    };
+    unknownGroup = evalStatic "fleet-test" true (lib.recursiveUpdate fleet {machines.fx-m0.firewalls = ["nope"];}) {
+      infra.hcloud.enable = true;
+    };
     awsKeyless = builtins.tryEval (awsStack {aws.region = "eu-central-1";});
     awsKeyed = builtins.tryEval (awsStack {
       aws = {
@@ -180,13 +209,18 @@
       # One lifecycle on hcloud: servers with assigned addresses, the
       # org image per architecture, facts without ids.
       f=${fleetStack.configuration}
-      jq -e '.resource.hcloud_server["fx-m0"].labels == {clan: "fixture", stack: "fleet-test", role: "server"}' $f
+      jq -e '.resource.hcloud_server["fx-m0"].labels == {clan: "fixture", stack: "fleet-test", machine: "fx-m0", role: "server"}' $f
       jq -e '.resource.hcloud_server["fx-w0"].public_net == {ipv4_enabled: false, ipv6_enabled: true}' $f
       jq -e '.resource.hcloud_server["fx-w0"].image == "''${data.hcloud_image.nixos-aarch64.id}"' $f
       jq -e '.data.hcloud_image["nixos-aarch64"] == {with_selector: "org-image=nixos", with_architecture: "arm", most_recent: true}' $f
       jq -e '.resource | has("hcloud_primary_ip") | not' $f
       jq -e '[.resource.hcloud_firewall.nodes.rule[].description] == ["ICMP and ICMPv6 (NDP, PMTU)", "SSH from the admins", "WireGuard", "public TCP"]' $f
       jq -e '.resource.hcloud_firewall["fx-m0"].rule[0].port == "3478"' $f
+      # Firewalls select their servers by label; servers name none.
+      jq -e '.resource.hcloud_firewall.nodes.apply_to == [{label_selector: "clan=fixture,stack=fleet-test"}]' $f
+      jq -e '.resource.hcloud_firewall["fx-m0"].apply_to == [{label_selector: "clan=fixture,machine=fx-m0,stack=fleet-test"}]' $f
+      jq -e '.resource.hcloud_server["fx-m0"] | (has("firewall_ids") | not) and .depends_on == ["hcloud_firewall.nodes", "hcloud_firewall.fx-m0"]' $f
+      jq -e '.resource.hcloud_server["fx-m0"] | (has("placement_group_id") or has("delete_protection")) | not' $f
       jq -e '.resource.hcloud_firewall | has("fx-w0") | not' $f
       jq -e '.resource.cloudflare_dns_record | keys == ["fx-m0-a", "fx-m0-aaaa", "fx-w0-aaaa", "www-a", "www-aaaa"]' $f
       jq -e '.resource.cloudflare_dns_record["www-a"].name == "www.infra.example.org"' $f
@@ -230,6 +264,37 @@
       jq -e 'has("output") | not' $v
       jq -e '.dependsOn == ["prod-addresses"] and .hasFacts == false' ${serverStack.wrapper}/share/terranix/settings.json
       ls ${serverStack.validate} >/dev/null
+
+      # One protected stack: own primary IPs beside the private
+      # network, a spread group, a named firewall, protection on every
+      # object, a storage box whose passwords are variables.
+      p=${staticStack.configuration}
+      jq -e '.resource.hcloud_primary_ip | keys == ["fx-s0-v4", "fx-s0-v6", "fx-s1-v4", "fx-s1-v6"]' $p
+      jq -e '.resource.hcloud_primary_ip["fx-s0-v4"] | .delete_protection == true and .auto_delete == false and .lifecycle.prevent_destroy == true' $p
+      jq -e '.resource.hcloud_server["fx-s0"].public_net.ipv4 == "''${hcloud_primary_ip.fx-s0-v4.id}"' $p
+      jq -e '.data | has("hcloud_primary_ip") | not' $p
+      jq -e '.resource.hcloud_server["fx-s0"] | .delete_protection == true and .rebuild_protection == true and .lifecycle.prevent_destroy == true and .placement_group_id == "''${hcloud_placement_group.main.id}"' $p
+      jq -e '.resource.hcloud_placement_group.main | .type == "spread" and .name == "fixture-prod-static"' $p
+      jq -e '.resource.hcloud_server["fx-s0"].labels["fw-web"] == "true" and (.resource.hcloud_server["fx-s1"].labels | has("fw-web") | not)' $p
+      jq -e '.resource.hcloud_firewall["group-web"] | .name == "fixture-prod-static-web" and .apply_to == [{label_selector: "clan=fixture,fw-web=true,stack=prod-static"}]' $p
+      jq -e '[.resource.hcloud_firewall["group-web"].rule[] | "\(.protocol)/\(.port)"] == ["tcp/80", "tcp/443", "udp/443"]' $p
+      jq -e '.resource.hcloud_server["fx-s0"].depends_on == ["hcloud_firewall.nodes", "hcloud_firewall.group-web"]' $p
+      jq -e '.resource.hcloud_network.main.delete_protection == true and .resource.hcloud_floating_ip.static4.delete_protection == true' $p
+      jq -e '.output.facts.value.machines["fx-s0"] | .privateIpv4 == "''${hcloud_server_network.fx-s0.ip}" and .ipv4 == "''${hcloud_primary_ip.fx-s0-v4.ip_address}"' $p
+      jq -e '.resource.hcloud_storage_box.backup | .storage_box_type == "bx11" and .location == "fsn1" and .password == "''${var.storage_box_backup_password}" and .delete_protection == true and .lifecycle.prevent_destroy == true' $p
+      jq -e '.resource.hcloud_storage_box.backup.access_settings == {ssh_enabled: true, samba_enabled: false, webdav_enabled: false, reachable_externally: false}' $p
+      jq -e '.resource.hcloud_storage_box.backup.snapshot_plan == {hour: 3, minute: 0, max_snapshots: 10}' $p
+      jq -e '.resource.hcloud_storage_box.backup | has("ssh_keys") | not' $p
+      jq -e '.resource.hcloud_storage_box_subaccount["backup-k8s"] | .home_directory == "k8s" and .password == "''${var.storage_box_backup_k8s_password}" and .access_settings.samba_enabled == true and .access_settings.readonly == false' $p
+      jq -e '.variable.storage_box_backup_k8s_password.sensitive == true and .variable.storage_box_backup_password.sensitive == true' $p
+      jq -e '.output.facts.value.storageBoxes.backup | .username == "''${hcloud_storage_box.backup.username}" and .subaccounts.k8s.server == "''${hcloud_storage_box_subaccount.backup-k8s.server}"' $p
+      grep -q 'hcloud storage-box list -o noheader -l stack=prod-static' ${staticStack.teardownChecks}
+      ls ${staticStack.validate} >/dev/null
+      test ${lib.escapeShellArg join.storageBoxes.backup.facts.subaccounts.k8s.username} = u1-sub1
+      test ${lib.escapeShellArg (toString (lib.attrNames (join.ofStack "prod-static").storageBoxes))} = backup
+      # Protection never reaches a test stack.
+      test ${lib.boolToString protectedTest.success} = false
+      test ${lib.boolToString unknownGroup.success} = false
 
       # AWS: spot instances on the NixOS AMI, its own key, facts
       # without a prefix.

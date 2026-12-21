@@ -10,13 +10,15 @@
 #   machines  per fleet machine: { intent, facts } (facts null until
 #             the apply of the stack that owns its addresses)
 #   entries   the same per entry
-#   missing   fleet machines and entries without facts yet
+#   storageBoxes  the same per storage box
+#   missing   fleet machines, entries and storage boxes without facts yet
 #   errors    every mismatch between fleet and facts
 #   ofStack   stack -> what it creates:
 #               machines   servers (machine.stack)
 #               addressed  machines whose addresses it owns
 #                          (machine.addressStack, else machine.stack)
 #               entries    entry addresses
+#               storageBoxes  storage boxes
 #               needs      the other stacks it reads addresses from
 {
   lib,
@@ -36,12 +38,16 @@
   factsStackOf = {
     machines = addressStackOf;
     entries = e: e.stack;
+    storageBoxes = b: b.stack;
   };
+
+  kinds = ["machines" "entries" "storageBoxes"];
 
   stacks = lib.unique (
     lib.attrNames fleet.stacks
     ++ lib.concatMap (m: [m.stack (addressStackOf m)]) (lib.attrValues fleet.machines)
     ++ map (e: e.stack) (lib.attrValues fleet.entries)
+    ++ map (b: b.stack) (lib.attrValues fleet.storageBoxes)
   );
 
   factsFile = stack: "${root}/${stack}/facts.json";
@@ -94,11 +100,13 @@ in {
   machines = joined "machines";
   entries = joined "entries";
 
-  missing = missingOf "machines" ++ missingOf "entries";
+  storageBoxes = joined "storageBoxes";
+
+  missing = lib.concatMap missingOf kinds;
 
   errors =
     unknownStacks
-    ++ lib.concatLists (lib.mapAttrsToList (stack: stackFacts: factErrors "machines" stack stackFacts ++ factErrors "entries" stack stackFacts) facts);
+    ++ lib.concatLists (lib.mapAttrsToList (stack: stackFacts: lib.concatMap (kind: factErrors kind stack stackFacts) kinds) facts);
 
   ofStack = stack: let
     machines = lib.filterAttrs (_: m: m.stack == stack) fleet.machines;
@@ -106,6 +114,7 @@ in {
     inherit machines;
     addressed = lib.filterAttrs (_: m: addressStackOf m == stack) fleet.machines;
     entries = lib.filterAttrs (_: e: e.stack == stack) fleet.entries;
+    storageBoxes = lib.filterAttrs (_: b: b.stack == stack) fleet.storageBoxes;
     needs = lib.unique (lib.filter (s: s != stack) (map addressStackOf (lib.attrValues machines)));
   };
 }

@@ -4,12 +4,18 @@
 # checks and the `hcloud` CLI.
 #
 # Servers (machines with stack = this stack):
-#   hcloud_server        labels clan, stack and the machine's `labels`
-#   hcloud_firewall      `nodes` for every server (ICMP, SSH from
+#   hcloud_server        labels clan, stack, machine, fw-<name> per named
+#                        firewall it joins, and the machine's `labels`
+#   hcloud_firewall      all attached by label selector, so a firewall
+#                        exists before the servers it guards: `nodes`
+#                        for every server (ICMP, SSH from
 #                        var.admin_cidrs, firewall.extraRules, the
-#                        stack's publicPorts) and one per machine with
-#                        publicPorts of its own
+#                        stack's publicPorts), one per named firewall of
+#                        the stack (fleet stacks.<stack>.firewalls; the
+#                        machines that list it) and one per machine
+#                        with publicPorts of its own
 #   hcloud_ssh_key       `admin`, from var.admin_ssh_public_key
+#   hcloud_placement_group  `main`, spread (placementGroup.enable)
 # The site's private network (privateNetwork.enable):
 #   hcloud_network       `main`, the range; hcloud_network_subnet
 #                        `nodes`, its first /24, for the servers
@@ -25,12 +31,23 @@
 #                        <machine>-v4: kept when the server goes, and
 #                        the facts come from them. The server's stack
 #                        finds them by name and writes no facts
+#   own                  (machine.addressStack = machine.stack) both in
+#                        one stack: the primary IPs are their own
+#                        objects, so a resize or a new server keeps them
 #   hcloud_floating_ip   per floating entry; floating-ip moves it
 # Outside a test stack the address objects are protected from destroy.
+# deleteProtection.enable protects everything that can be: Hetzner's
+# delete (and rebuild) protection plus prevent_destroy.
 #
-# Credentials (the stack's .env.schema): HCLOUD_TOKEN, and for a stack
+# Storage boxes (fleet storageBoxes with stack = this stack):
+#   hcloud_storage_box   access settings and snapshot plan from the
+#                        fleet; its server and username are facts
+#   hcloud_storage_box_subaccount  `<box>-<sub>` per sub-account
+#
+# Credentials (the stack's .env.schema): HCLOUD_TOKEN, for a stack
 # with servers TF_VAR_admin_ssh_public_key, TF_VAR_admin_cidrs
-# (comma-separated).
+# (comma-separated), and per storage box TF_VAR_storage_box_<box>_password
+# and TF_VAR_storage_box_<box>_<sub>_password (`-` in names becomes `_`).
 {
   config,
   lib,
@@ -54,6 +71,9 @@
   # Servers that take allocated addresses (from this stack or another).
   attaching = lib.filterAttrs (_: m: m.addressStack != null) servers;
   floating = lib.filterAttrs (_: e: e.kind == "floating") (mine of.entries);
+  boxes = mine of.storageBoxes;
+  # Servers that attach addresses another stack allocated.
+  foreign = lib.filterAttrs (_: m: m.addressStack != stack) attaching;
 
   publicPorts =
     fleet.stacks.${
@@ -66,8 +86,19 @@
     clan = fleet.meta.name;
     inherit stack;
   };
+  # Selects this stack's servers (and more labels narrow it further).
+  selector = extra: lib.concatStringsSep "," (lib.mapAttrsToList (k: v: "${k}=${v}") (labels // extra));
   # Long-lived addresses outlive any one plan: a destroy must be meant.
   keep = lib.optionalAttrs (!test) {prevent_destroy = true;};
+  protect = cfg.deleteProtection.enable;
+  # Every object that has Hetzner's delete protection.
+  protection = lib.optionalAttrs protect {delete_protection = true;};
+  # The stack's named firewalls (fleet stacks.<stack>.firewalls).
+  groups = fleet.stacks.${stack}.firewalls or {};
+  groupLabel = group: "fw-${group}";
+  # A storage box password variable: never in Nix, only from the stack's
+  # credentials.
+  passwordVar = parts: "storage_box_${lib.replaceStrings ["-"] ["_"] (lib.concatStringsSep "_" parts)}_password";
 
   ref = resource: attr: "\${${resource}.${attr}}";
 
@@ -140,6 +171,15 @@ in {
       };
     };
 
+    placementGroup.enable = lib.mkEnableOption "one spread placement group for the stack's servers: each runs on another physical host (at most 10 servers)";
+
+    deleteProtection.enable = lib.mkEnableOption ''
+      Hetzner's delete protection (rebuild protection on servers) on every
+      object of the stack that has it, and prevent_destroy on servers and
+      storage boxes too. Removing anything then takes two changes: turn
+      this off and apply, then remove. Never in a test stack
+    '';
+
     firewall.extraRules = mkOption {
       default = [];
       description = "Inbound rules every server of the stack gets, after ICMP and SSH and before the publicPorts (e.g. WireGuard ranges).";
@@ -170,18 +210,33 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
-    assertions = [
-      {
-        assertion = fleet != null;
-        message = "stack ${stack}: infra.hcloud needs infra.fleet (its meta.name and machines)";
-      }
-      {
-        # A private address is assigned when the server is made, so it
-        # would be a fact of a server stack, which writes none.
-        assertion = cfg.privateNetwork.enable -> attaching == {};
-        message = "stack ${stack}: infra.hcloud.privateNetwork works with one lifecycle only; its machines cannot set addressStack yet";
-      }
-    ];
+    assertions =
+      [
+        {
+          assertion = fleet != null;
+          message = "stack ${stack}: infra.hcloud needs infra.fleet (its meta.name and machines)";
+        }
+        {
+          # A private address is assigned when the server is made, so it
+          # would be a fact of a server stack, which writes none.
+          # Own addresses (addressStack = this stack) are fine.
+          assertion = cfg.privateNetwork.enable -> foreign == {};
+          message = "stack ${stack}: infra.hcloud.privateNetwork needs the servers' addresses in the same stack; ${toString (lib.attrNames foreign)} take theirs from another stack";
+        }
+        {
+          assertion = !(protect && test);
+          message = "stack ${stack}: a test stack is destroyed whole, so infra.hcloud.deleteProtection must stay off";
+        }
+        {
+          assertion = cfg.placementGroup.enable -> lib.length (lib.attrNames servers) <= 10;
+          message = "stack ${stack}: a Hetzner spread placement group holds at most 10 servers";
+        }
+      ]
+      ++ lib.mapAttrsToList (name: m: {
+        assertion = lib.all (g: groups ? ${g}) m.firewalls;
+        message = "machine ${name}: firewalls ${toString (lib.filter (g: !(groups ? ${g})) m.firewalls)} not in infra.fleet stacks.${stack}.firewalls";
+      })
+      servers;
 
     terraform.required_providers.hcloud = {
       source = "hetznercloud/hcloud";
@@ -224,6 +279,7 @@ in {
           nodes = {
             name = "${fleet.meta.name}-${stack}-nodes";
             inherit labels;
+            apply_to = [{label_selector = selector {};}];
             rule =
               [
                 (rule "icmp" null everyone "ICMP and ICMPv6 (NDP, PMTU)")
@@ -236,31 +292,50 @@ in {
         // lib.mapAttrs (name: m: {
           name = "${fleet.meta.name}-${name}";
           inherit labels;
+          apply_to = [{label_selector = selector {machine = name;};}];
           rule = publicRules m.publicPorts;
         })
         withOwnPorts
+        // lib.mapAttrs' (group: ports:
+          lib.nameValuePair "group-${group}" {
+            name = "${fleet.meta.name}-${stack}-${group}";
+            inherit labels;
+            apply_to = [{label_selector = selector {${groupLabel group} = "true";};}];
+            rule = publicRules ports;
+          })
+        groups
       );
 
-      hcloud_primary_ip = lib.concatMapAttrs (name: m: let
-        address = family: {
-          name = "${name}-${family}";
-          type =
-            if family == "v4"
-            then "ipv4"
-            else "ipv6";
-          inherit (m) location;
-          # The address is the point: it stays when its server goes.
-          auto_delete = false;
+      hcloud_placement_group = lib.mkIf (cfg.placementGroup.enable && servers != {}) {
+        main = {
+          name = "${fleet.meta.name}-${stack}";
+          type = "spread";
           inherit labels;
-          lifecycle = keep;
         };
+      };
+
+      hcloud_primary_ip = lib.concatMapAttrs (name: m: let
+        address = family:
+          {
+            name = "${name}-${family}";
+            type =
+              if family == "v4"
+              then "ipv4"
+              else "ipv6";
+            inherit (m) location;
+            # The address is the point: it stays when its server goes.
+            auto_delete = false;
+            inherit labels;
+            lifecycle = keep;
+          }
+          // protection;
       in
         {"${name}-v6" = address "v6";}
         // lib.optionalAttrs m.ipv4 {"${name}-v4" = address "v4";})
       allocated;
 
-      hcloud_server =
-        lib.mapAttrs (name: m: {
+      hcloud_server = lib.mapAttrs (name: m:
+        {
           inherit name;
           inherit (m) location;
           server_type = m.type;
@@ -269,9 +344,12 @@ in {
             then ref "data.hcloud_image.nixos-${m.arch}" "id"
             else cfg.image;
           ssh_keys = [(ref "hcloud_ssh_key.admin" "id")];
-          firewall_ids =
-            [(ref "hcloud_firewall.nodes" "id")]
-            ++ lib.optional (withOwnPorts ? ${name}) (ref "hcloud_firewall.${name}" "id");
+          # The firewalls select the server by its labels; they must
+          # exist before it boots.
+          depends_on =
+            ["hcloud_firewall.nodes"]
+            ++ lib.optional (withOwnPorts ? ${name}) "hcloud_firewall.${name}"
+            ++ map (g: "hcloud_firewall.group-${g}") m.firewalls;
           public_net =
             {
               ipv4_enabled = m.ipv4;
@@ -281,17 +359,29 @@ in {
               {ipv6 = ref (primary name "v6") "id";}
               // lib.optionalAttrs m.ipv4 {ipv4 = ref (primary name "v4") "id";}
             );
-          labels = labels // m.labels;
-          lifecycle.ignore_changes = ["image" "user_data" "ssh_keys"];
+          labels =
+            labels
+            // {machine = name;}
+            // lib.listToAttrs (map (g: lib.nameValuePair (groupLabel g) "true") m.firewalls)
+            // m.labels;
+          lifecycle = {ignore_changes = ["image" "user_data" "ssh_keys"];} // lib.optionalAttrs protect keep;
+        }
+        // lib.optionalAttrs cfg.placementGroup.enable {placement_group_id = ref "hcloud_placement_group.main" "id";}
+        // lib.optionalAttrs protect {
+          delete_protection = true;
+          # Hetzner wants both protections equal on a server.
+          rebuild_protection = true;
         })
-        servers;
+      servers;
 
       hcloud_network = lib.mkIf private {
-        main = {
-          name = "${fleet.meta.name}-${stack}";
-          ip_range = cfg.privateNetwork.range;
-          inherit labels;
-        };
+        main =
+          {
+            name = "${fleet.meta.name}-${stack}";
+            ip_range = cfg.privateNetwork.range;
+            inherit labels;
+          }
+          // protection;
       };
 
       hcloud_network_subnet = lib.mkIf private {
@@ -311,17 +401,80 @@ in {
         })
         servers);
 
-      hcloud_floating_ip =
-        lib.mapAttrs (name: e: {
+      hcloud_floating_ip = lib.mapAttrs (name: e:
+        {
           inherit name;
           type = e.family;
           home_location = e.location;
           inherit labels;
           # floating-ip moves it at run time; tofu never assigns it.
           lifecycle = {ignore_changes = ["server_id"];} // keep;
-        })
-        floating;
+        }
+        // protection)
+      floating;
+
+      hcloud_storage_box = lib.mapAttrs (name: b:
+        {
+          inherit name labels;
+          inherit (b) location;
+          storage_box_type = b.type;
+          password = "\${var.${passwordVar [name]}}";
+          access_settings = {
+            ssh_enabled = b.access.ssh;
+            samba_enabled = b.access.samba;
+            webdav_enabled = b.access.webdav;
+            reachable_externally = b.access.external;
+          };
+          # The data is the point: it outlives any plan. SSH keys are
+          # never set here (a change would replace the box): they go
+          # into the box's .ssh/authorized_keys.
+          lifecycle = keep;
+        }
+        // lib.optionalAttrs (b.snapshotPlan != null) {
+          snapshot_plan = {
+            inherit (b.snapshotPlan) hour minute;
+            max_snapshots = b.snapshotPlan.maxSnapshots;
+          };
+        }
+        // protection)
+      boxes;
+
+      hcloud_storage_box_subaccount = lib.concatMapAttrs (box: b:
+        lib.mapAttrs' (sub: a:
+          lib.nameValuePair "${box}-${sub}" {
+            name = sub;
+            storage_box_id = ref "hcloud_storage_box.${box}" "id";
+            home_directory = a.homeDirectory;
+            password = "\${var.${passwordVar [box sub]}}";
+            access_settings = {
+              ssh_enabled = a.ssh;
+              samba_enabled = a.samba;
+              webdav_enabled = a.webdav;
+              reachable_externally = a.external;
+              inherit (a) readonly;
+            };
+            inherit labels;
+          })
+        b.subaccounts)
+      boxes;
     };
+
+    variable = lib.concatMapAttrs (box: b:
+      {
+        ${passwordVar [box]} = {
+          type = "string";
+          sensitive = true;
+          description = "Password of the storage box ${box} (TF_VAR_${passwordVar [box]}).";
+        };
+      }
+      // lib.mapAttrs' (sub: _:
+        lib.nameValuePair (passwordVar [box sub]) {
+          type = "string";
+          sensitive = true;
+          description = "Password of the sub-account ${sub} of the storage box ${box} (TF_VAR_${passwordVar [box sub]}).";
+        })
+      b.subaccounts)
+    boxes;
 
     infra = {
       admin.enable = servers != {};
@@ -382,11 +535,30 @@ in {
             holder = null;
           })
           floating;
+
+        storageBoxes =
+          lib.mapAttrs (name: b: let
+            box = "hcloud_storage_box.${name}";
+          in {
+            provider = "hcloud";
+            inherit (b) location;
+            server = ref box "server";
+            username = ref box "username";
+            subaccounts =
+              lib.mapAttrs (sub: _: let
+                account = "hcloud_storage_box_subaccount.${name}-${sub}";
+              in {
+                server = ref account "server";
+                username = ref account "username";
+              })
+              b.subaccounts;
+          })
+          boxes;
       };
 
       # Every object above carries stack=<stack>. A one-lifecycle
       # server's primary IPs carry no labels and go with the server.
-      teardownChecks = lib.genAttrs ["server" "firewall" "ssh-key" "floating-ip" "primary-ip" "network"] (kind: "${hcloud} ${kind} list -o noheader -l stack=${stack}");
+      teardownChecks = lib.genAttrs ["server" "firewall" "ssh-key" "floating-ip" "primary-ip" "network" "placement-group" "storage-box"] (kind: "${hcloud} ${kind} list -o noheader -l stack=${stack}");
 
       cli.hcloud = hcloud;
     };
