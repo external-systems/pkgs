@@ -8,9 +8,10 @@
 #      --build-host localhost (vars upload and switch, no reboot)
 #   3. check it runs the system just built, or stop before the next
 # Never `clan machines install` (it formats the disk). The machine's
-# address and SSH options come from its clan deploy address
-# (clan.core.networking.targetHost: user@host?Option=value&...), so the
-# key it names is the one ssh offers.
+# address and SSH options come from its clan deploy address, where the
+# clan CLI reads it (the inventory's deploy.targetHost, else the
+# machine's clan.core.networking.targetHost; user@host?Option=value&...),
+# so the key it names is the one ssh offers.
 # The devenv script puts nix, jq, nixos-rebuild, ssh and `clan` on PATH.
 set -euo pipefail
 
@@ -29,9 +30,12 @@ for m in "$@"; do
   echo "== $m: build"
   built="$(nix build --no-link --print-out-paths ".#nixosConfigurations.$m.config.system.build.toplevel")"
 
-  address="$(nix eval --raw ".#nixosConfigurations.$m.config.clan.core.networking.targetHost")"
+  address="$(nix eval --raw ".#clan.inventory.machines.$m.deploy.targetHost" 2>/dev/null || true)"
   if [ -z "$address" ]; then
-    echo "deploy: $m has no deploy address (clan.core.networking.targetHost)" >&2
+    address="$(nix eval --raw ".#nixosConfigurations.$m.config.clan.core.networking.targetHost" 2>/dev/null || true)"
+  fi
+  if [ -z "$address" ]; then
+    echo "deploy: $m has no deploy address (inventory deploy.targetHost or clan.core.networking.targetHost)" >&2
     exit 1
   fi
   target="${address%%\?*}"
