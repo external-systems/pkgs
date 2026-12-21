@@ -29,11 +29,9 @@ fi
 
 check --if-needed
 
-if git rev-parse -q --verify '@{upstream}' >/dev/null 2>&1; then
-  git push "$@"
-else
-  git push --set-upstream origin HEAD "$@"
-fi
+# Always to the branch of the same name: a worktree branch made from
+# origin/main has main as its upstream, which a bare `git push` refuses.
+git push --set-upstream origin "HEAD:refs/heads/$branch" "$@"
 
 sha=$(git rev-parse HEAD)
 gh api --silent -X POST "repos/{owner}/{repo}/statuses/$sha" \
