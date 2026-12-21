@@ -53,12 +53,13 @@ inputs, so a repo declares neither. They add two small nodes to every
 | Command | Does |
 |---|---|
 | `fmt` | format and lint (treefmt) |
-| `check` | `nix run .#flake-check`: `nix flake check`, failing on dangerous evaluation warnings |
+| `check` | `nix run .#flake-check`: `nix flake check`, failing on dangerous evaluation warnings. Remembers the tree it passed, so the `pre-push` hook does not check it again |
+| `push` | instead of `git push`: `check` when needed, push, then the commit status `local / flake-check` the ruleset requires ([CI](ci.md)) |
 | `docs-build` | `nix build .#documentation -o result-docs`; open `result-docs/index.html` from disk |
 | `devenv up` | live docs on :8981 and slides on :8982 |
 | `devenv test` | treefmt check and lock sync, no VMs |
 | `sync-locks` | after `nix flake update org-pkgs`: re-pin `devenv.lock` |
-| `vm-test` | NixOS VM tests: `--list`, `<name>`, `--all [--serial]` (side by side within `vmTests.parallel`), `--remote`, `--rebuild`, `--resume`, `--check`, `--driver`. Never in CI |
+| `vm-test` | NixOS VM tests: `--list`, `<name>`, `--all [--serial]` (side by side within `vmTests.parallel`), `--remote`, `--rebuild`, `--resume`, `--check`, `--driver`. Never in `checks` |
 | `gh-prefetch <source.drv>...` | a GitHub source a build cannot download (HTTP 429): fetched with the read-only token `github-public-read` (1Password, Private) over the API, added under the derivation's own hash. See below |
 
 ### GitHub rate limits: gh-prefetch
@@ -91,12 +92,17 @@ sent to GitHub hosts only.
 ## Git hooks
 
 Every org repo has git hooks, the same way it has the devenv shell: there
-is no opt-out. The org shell installs a `pre-commit` hook that runs `nix fmt -- --ci`:
-the commit stops when anything is unformatted (treefmt fixes the files;
-`git add` them and commit again). The hooks come from
+is no opt-out. The org shell installs two:
+
+- `pre-commit` runs `nix fmt -- --ci`: the commit stops when anything is
+  unformatted (treefmt fixes the files; `git add` them and commit again).
+- `pre-push` runs `check --if-needed`: the push stops when the commit's
+  tree has no passed `check`. A tree that `check` already passed is not
+  checked again ([CI](ci.md)).
+ The hooks come from
 [cachix/git-hooks.nix](https://github.com/cachix/git-hooks.nix) through
-devenv and run under prek. They are local feedback: anyone can skip them,
-so CI stays the gate. Never commit with `--no-verify`; fix what the hook
+devenv and run under prek. They are the gate: GitHub Actions checks
+nothing ([CI](ci.md)). Never commit or push with `--no-verify`; fix what the hook
 reports. Agents are held to that by the ground rules and, for claude, by
 a hook that blocks the skip (external-systems/modules,
 `homeSpec.agents.gitHookGuard`).
@@ -104,7 +110,7 @@ a hook that blocks the skip (external-systems/modules,
 Every repo carries two lines for them. devenv reads inputs from the repo's
 own `devenv.yaml` only (not from the imported `org-pkgs/devenv`), so each
 repo follows the pkgs pin, and `sync-locks` keeps it in step.
-`checks.git-hooks` (in `flakeModules.default`) fails CI when either line
+`checks.git-hooks` (in `flakeModules.default`) fails `check` when either line
 is missing; without the input the shell would not start at all:
 
 ```yaml
@@ -146,7 +152,7 @@ rebase it onto `main`.
 
 ## Evaluation warnings
 
-`check` and CI run `nix run .#flake-check`: `nix flake check`, then the
+`check` (and with it the `pre-push` hook) runs `nix run .#flake-check`: `nix flake check`, then the
 evaluation warnings from its log, deduplicated. Ordinary warnings
 (deprecations, renames) are listed and pass: fix them when convenient.
 A warning that matches `evalWarnings.deny` fails the run, because it
@@ -170,7 +176,7 @@ badges under the title of its `README.md` and `documentation/docs/index.md`
 
 | Badge | Shows | Needs |
 |---|---|---|
-| ci | `ci / flake-check` on `main` | the org CI |
+| ci | the `ci` workflow on `main` (docs deploy and release) | the org CI |
 | release | the latest `w.x.<commits>` tag | the org CI's `release` job |
 | docs | whether `https://<repo>.external.systems/` answers | Pages with the custom domain |
 | license | the `LICENSE` file's license | a `LICENSE` file |

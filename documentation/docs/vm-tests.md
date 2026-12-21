@@ -4,9 +4,9 @@
 external-systems repo NixOS VM tests with no wiring: drop a file in
 `vm-tests/` and run it with `vm-test`.
 
-!!! warning "Never in CI"
-    GitHub Actions has no KVM and never boots a VM: `org-ci.yml` runs
-    `nix flake check`, the release and the docs deploy, nothing else.
+!!! warning "Never in `checks`"
+    `check` runs on every push (the `pre-push` hook) and must stay
+    fast, so it never boots a VM. GitHub Actions only publishes.
     VM tests run only by hand, on a local KVM machine or on the remote
     builder. They live in `legacyPackages.<system>.vmTests`, never in
     `checks`.
@@ -185,7 +185,7 @@ When a repo has tests, three eval-only checks, safe on any runner:
 Evaluating every node of every test can take minutes and several
 gigabytes when a repo has many large tests (clan suites of four or five
 machines each). Such a repo sets `vmTests.flakeChecks.enable = false`:
-`vm-tests-eval` and `vm-tests-resources` leave `checks`, so CI stays
+`vm-tests-eval` and `vm-tests-resources` leave `checks`, so `check` stays
 fast, and the same checks run by hand with `vm-test --check` before VM
 runs. `--check` evaluates one test per Nix process, so its memory peak
 is that of the largest test, not the sum of all of them.
@@ -195,4 +195,4 @@ and the `--all` preparation run the same caps and lint per test.
 pkgs itself sets `vmTests.runnerSelfTest.enable`, which adds
 `checks.vm-test-runner`: the runner built for two stub tests and run
 against a fake `nix` (PASS, PASS(!), PARTIAL, FAIL, CACHED, the
-preparation retry, the memory limit, `--resume`, `--rebuild`). It boots nothing, so CI runs it.
+preparation retry, the memory limit, `--resume`, `--rebuild`). It boots nothing, so `check` runs it.

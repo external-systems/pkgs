@@ -1,72 +1,113 @@
-# CI: the org workflow
+# CI: local checks, GitHub publishes
 
-Every external-systems repo is a flake with MkDocs + reveal.js docs, so
-every repo runs the same CI: `.github/workflows/org-ci.yml` here, called
-from a ten-line `ci.yml` in each repo. A change to `org-ci.yml` reaches
-every repo on its next run, with no PR per repo.
+The check is local. GitHub Actions runs on `main` only, and only to
+publish. Nothing runs on a pull request, and `nix flake check` never
+runs in GitHub Actions.
 
-| Job | Runs on | Does |
+| Where | When | Does |
 |---|---|---|
-| `ci / flake-check` | PRs (not drafts), the merge queue, manual runs | `nix run .#flake-check` (`nix flake check`, failing on dangerous evaluation warnings; see the flake standard). The required status check. In the merge queue it first looks for a passed PR run of the very same git tree and reuses it; otherwise it runs the check and pushes what it built to attic. |
-| `ci / queue` | pushes to `main` | Finds the merge queue's passed run for this exact commit, and whether that run built the check or reused a PR's. |
-| `ci / publish` | pushes to `main` | With the queue's passed run and attic, no check: it builds `.#documentation` (a cache hit) and deploys it to GitHub Pages (docs, deck at `/slides/`). Without either (an admin merge, attic down) it runs the full check first. Then it tags `<major>.<minor>.<commits>` and publishes a GitHub release. `pages: false` skips the Pages build and deploy, for a repo whose docs must not be published (secrets). |
-| `ci / cache-fill` | pushes to `main`, when the queue reused a PR's check | Runs the check on `main` and pushes it to attic, so the next PRs substitute it. Never blocks a merge. |
+| `pre-commit` hook | every commit | `nix fmt -- --ci`: fails on any formatting or lint finding. |
+| `pre-push` hook | every push | `check --if-needed`: `nix run .#flake-check` (`nix flake check`, failing on dangerous evaluation warnings) and the repo's `org.check.extraCommands`. Skipped when this git tree already passed. |
+| `push` script | you run it instead of `git push` | The check (when needed), `git push`, then the commit status `local / flake-check` on the pushed commit. |
+| Ruleset | every merge to `main` | A PR, squash only, signed commits, and the status `local / flake-check` on the PR's head. |
+| `ci / deploy` | pushes to `main`, manual runs | Builds `.#documentation` and deploys it to GitHub Pages (docs, deck at `/slides/`). `pages: false` skips it, for a repo whose docs must not be published (secrets). |
+| `ci / release` | pushes to `main`, manual runs | Tags `<major>.<minor>.<commits>` and publishes a GitHub release. |
 
-A PR that is up to date with `main` when it enters the queue is checked
-once, on the PR: the queue's squashed commit has the same git tree, so
-the queue reuses that run (about a minute instead of a full check) and
-`cache-fill` builds it once more on `main`, after the merge, for attic.
-When `main` moved since the PR's last run, or several PRs share one
-queue run, the queue runs the full check. Drafts run nothing: mark the
-PR ready (`gh pr ready`) to run the check.
+`.github/workflows/org-ci.yml` here holds the two jobs; each repo calls
+it from a ten-line `ci.yml`. A change to `org-ci.yml` reaches every repo
+on its next push to `main`, with no PR per repo.
 
-**Why `main` stays safe.** The ruleset requires `ci / flake-check` and a
-merge queue. The queue squashes the PR onto the current `main` (and the
-PRs ahead of it), runs `flake-check` on that commit, and fast-forwards
-`main` to the very same commit. The queue either runs `flake-check` on
-that commit or finds a passed PR run whose commit has the identical git
-tree (the tree id covers every file, `flake.lock` and the workflow
-included, so the check would see exactly the same input). Only a run
-whose `nix flake check` step itself passed counts. So every commit on
-`main` passed `nix flake check` on its own tree, and `publish` checks
-for the queue's run by commit SHA before it skips the check. PR runs
-come only from trusted authors (the "Trusted author" gate), the same
-people who could change the workflow in the queue anyway. A skipped draft run cannot help a
-PR merge: drafts cannot merge, and the queue's run is not skipped.
+## The loop
 
-The caller grants the union of the jobs' permissions; each job narrows
-it, so `flake-check`, the only job that runs PR code, never holds
-`contents: write`, `pages` or `id-token`.
+```sh
+worktree new my-change        # a branch from origin/main, in its own worktree
+# edit
+git add -A && fmt && check    # check remembers the tree it passed
+git commit                    # pre-commit: fmt
+push                          # no second check; posts local / flake-check
+gh pr create
+gh pr merge --squash          # at once: nothing to wait for
+```
+
+- **A tree is checked once.** A passed `check` is remembered by git tree
+  id in `<clone>/.git/org-check/`, shared by every worktree of the clone.
+  `check` remembers the tree when the working directory equals the index
+  (after `git add -A`), so the commit made from it is already passed and
+  `push` skips the check. Only a plain `check` counts: `check
+  --no-build` or any other argument is not remembered.
+- **`git push` alone is still gated** by the `pre-push` hook, but it
+  posts no status, so the PR cannot merge. Use `push`.
+- **Push from inside the devenv shell.** `org.check.extraCommands` may
+  need the shell's tools (`clan vars check`).
+- **Uncommitted changes.** The hook checks the working directory. When
+  it differs from `HEAD` and `HEAD`'s tree has no passed check, the push
+  stops: commit or stash first.
+- **Never skip the hooks** (`--no-verify`, `core.hooksPath`): they are
+  the only check there is.
+- **Someone else's branch** (a Dependabot PR): `gh pr checkout <n>` in a
+  worktree, then `push`. It checks the branch and posts the status.
+
+## What the gate proves, and what it does not
+
+- Every commit pushed from an org shell passed `check` on its own tree.
+- On a public repo the ruleset refuses a merge whose head commit has no
+  `local / flake-check` status. A commit made on github.com, or pushed
+  from a machine without the shell, cannot merge until someone runs
+  `push` on it.
+- **Private repos have no rulesets** on GitHub Free. There the hook is
+  the whole gate; `push` still posts the status, for the record.
+- **The status is a record, not a proof.** Anyone with write access can
+  post it by hand. It stops accidents, not a person who wants to cheat.
+  Only the owner and their agents have write access.
+- **`main` can break when two PRs pass alone and fail together.** No
+  merge queue rebuilds the combination. The next `check` on any branch
+  from `main` finds it. This is the price of merging at once.
+- A broken docs build fails `ci / deploy` on `main`; the same build is a
+  flake check (`checks.documentation`), so `check` finds it first.
+
+## Caching
+
+- **Your machines** substitute from attic on euc-hel-0 over the tailnet
+  (the caches `private`, `public` and `dev`) and push every new store
+  path to `dev` (`attic watch-store`). A check one machine or agent ran
+  is a cache hit for the next. This is where the speed comes from.
+- **GitHub Actions uses no binary cache of ours**: no tailnet, no attic,
+  no Cachix. The docs build takes everything heavy from
+  `cache.nixos.org` and builds a few small derivations in seconds. The
+  `deploy` job keeps `~/.cache/nix` (unpacked flake inputs, the eval
+  cache) in the GitHub Actions cache, keyed by `flake.lock`.
+- The org variables and secrets the old CI used can be deleted:
+  `HEADSCALE_URL`, `ATTIC_URL`, `ATTIC_PUBLIC_KEYS`,
+  `HEADSCALE_CI_AUTHKEY`, `ATTIC_PULL_TOKEN`, each repo's `cache-push`
+  environment, and the `tag:ci` rule of the tailnet policy.
 
 ## Adopting it in a repo
 
 1. Copy `templates/default/.github/workflows/ci.yml` (new repos from
    `nix flake init -t github:external-systems/pkgs` already have it) and
    set `major` and `minor`.
-2. Delete the repo's old workflows (`check.yml`, `pages.yml`, ...).
+2. Delete the repo's other workflows.
 3. Settings → Pages → Source: **GitHub Actions**.
 4. If it has private flake inputs: see
    [Private flake inputs](#private-flake-inputs).
-5. Apply the ruleset, which requires **`ci / flake-check`**, see
+5. Apply the ruleset, which requires **`local / flake-check`**, see
    [Ruleset](#ruleset).
-6. Settings → General → Pull Requests: **Allow auto-merge** and
-   **Automatically delete head branches**
-   (`gh api -X PATCH repos/external-systems/<repo> -F allow_auto_merge=true -F delete_branch_on_merge=true`).
+6. Settings → General → Pull Requests: **Automatically delete head
+   branches**
+   (`gh api -X PATCH repos/external-systems/<repo> -F delete_branch_on_merge=true`).
 
-The status check is named `<caller job id> / <job id>`. Keep the caller
-job id `ci` in every repo so one ruleset fits all of them.
+Keep the caller job id `ci` in every repo so the job names are the same
+everywhere.
 
-Callers pin `@main`: one maintainer, and every change to `org-ci.yml`
-lands through a PR whose own CI ran it. Dependabot (`.github/dependabot.yml`)
-keeps the actions it uses current, once, for every repo.
-
-`dependabot-auto-merge.yml` turns on squash auto-merge for its minor and
-patch bumps; they merge once `ci / flake-check` passes. Major bumps wait
-for the owner.
+Callers pin `@main`: one maintainer. Dependabot
+(`.github/dependabot.yml`) keeps the actions `org-ci.yml` uses current,
+once, for every repo. Its PRs do not merge by themselves: check one out,
+run `push`, and merge it by hand. A merged bump reaches every repo at
+once.
 
 ## Versioning
 
-The `publish` job tags `<major>.<minor>.<patch>`:
+The `release` job tags `<major>.<minor>.<patch>`:
 
 - **major** is set by `with: {major: N}` in the caller (default `0`).
   Bump it by hand for a breaking release, and reset `minor` to `0` in
@@ -75,145 +116,23 @@ The `publish` job tags `<major>.<minor>.<patch>`:
   the caller. Bump it by hand to start a new series.
 - **patch** is `git rev-list --count HEAD`: the number of commits on
   `main` since the first one. It only grows because the ruleset forbids
-  force-pushes. With squash merges it goes up by one per PR; with merge
-  commits it also counts the PR's own commits.
+  force-pushes. With squash merges it goes up by one per PR.
 
 An existing tag is left alone, so re-running a job is safe.
 
-## Caching: attic behind the tailnet
-
-The org's binary cache is attic on euc-hel-0, reachable only over the
-org's Headscale tailnet (external-systems/clanServices `headscale` and
-`attic`; home runs both on euc-hel-0). Runners join the tailnet for the
-length of a job as ephemeral `tag:ci` nodes, and the Headscale policy
-lets `tag:ci` reach attic's port and nothing else.
-
-| Run | Pulls from | Pushes to |
-|---|---|---|
-| PR | `public`; a private repo also `private` (with `ATTIC_PULL_TOKEN`) | nothing |
-| merge queue | the same | the repo's cache (`ATTIC_PUSH_TOKEN` from the `cache-push` environment), when it ran the check |
-| `main` (`cache-fill`) | the same | the repo's cache, when the queue reused a PR's check |
-| `main` (`publish`) | the same | nothing |
-
-- **Which cache.** `public` for public repos without private inputs.
-  `private` for private repos and for any repo with private inputs
-  (`private-repos` set, or `NIX_GITHUB_TOKEN`): its outputs can hold
-  private values, so they never go to `public`.
-- **What gets pushed.** The store paths the check added (no `.drv`
-  files). attic skips what cache.nixos.org already signs, and
-  deduplicates in chunks.
-- **Never a failure.** A failed tailnet join or an attic that does not
-  answer is a warning: the job falls back to the GitHub Actions cache
-  below and is only slower. A failed push never fails the queue.
-- **The fetcher cache.** With attic, `~/.cache/nix` (unpacked flake
-  inputs, the eval cache) still comes from the GitHub Actions cache, keyed
-  by the locks, so inputs are not unpacked again (about 40 s per run on
-  clanServices). `publish` fills and saves it on `main` when the locks
-  change; PRs and the queue only restore it.
-- **The runner's DNS is untouched** (`--accept-dns=false`): the attic
-  host goes into `/etc/hosts` with its tailnet address.
-
-### Setting it up
-
-Org settings → Secrets and variables → Actions:
-
-| Name | Kind | Value |
-|---|---|---|
-| `HEADSCALE_URL` | variable | Headscale's login URL, `https://hs.<domain>` |
-| `ATTIC_URL` | variable | `http://euc-hel-0.<tailnet base domain>:8080`, no trailing slash |
-| `ATTIC_PUBLIC_KEYS` | variable | the caches' public keys, space-separated (`clan vars get euc-hel-0 attic-cache-public-key/key.pub` and `attic-cache-private-key/key.pub`) |
-| `HEADSCALE_CI_AUTHKEY` | secret, all repos | a reusable, ephemeral pre-auth key tagged `tag:ci` |
-| `ATTIC_PULL_TOKEN` | secret, the repos that use `private` | the `pull-private` token: pulls `public` and `private` |
-
-Per repo, the environment **`cache-push`** with deployment branches
-`main` and `gh-readonly-queue/main/*`, and its secret
-`ATTIC_PUSH_TOKEN`: the `ci-public` token (repos that use `public`) or
-the `ci-private` token (repos that use `private`). An environment secret, never a repo or org
-secret: a PR can change its own `ci.yml`, but it cannot run on a branch
-the environment allows, so it cannot read the push token.
-
-The CI key is made on euc-hel-0; the tokens and keys are clan vars of
-the attic service (external-systems/clanServices `specs/attic.md`; the
-home fleet docs, "Tailnet and binary cache"):
-
-```sh
-# on euc-hel-0: the tailnet user's id, then the CI key (90 days)
-headscale users list
-headscale preauthkeys create --reusable --ephemeral --tags tag:ci --expiration 2160h --user <id>
-# in a home checkout (age key from 1Password)
-clan vars get euc-hel-0 attic-cache-tokens/ci-public     # cache-push: ATTIC_PUSH_TOKEN (public)
-clan vars get euc-hel-0 attic-cache-tokens/ci-private    # cache-push: ATTIC_PUSH_TOKEN (private)
-clan vars get euc-hel-0 attic-cache-tokens/pull-private  # org secret ATTIC_PULL_TOKEN
-clan vars get euc-hel-0 attic-cache-public-key/key.pub   # ATTIC_PUBLIC_KEYS
-clan vars get euc-hel-0 attic-cache-private-key/key.pub  # ATTIC_PUBLIC_KEYS
-```
-
-The tokens expire after a year; regenerate the `attic-cache-tokens`
-generator and set them again.
-
-Without `HEADSCALE_URL`, `ATTIC_URL` and `HEADSCALE_CI_AUTHKEY`, every
-job uses the GitHub Actions cache.
-
-### Fallback: the GitHub Actions cache
-
-Without attic the store lives in the GitHub Actions cache (10 GB per
-repo, least recently used evicted) through
-`nix-community/cache-nix-action`.
-
-- **One writer.** Only `publish` on `main` (and manual runs) save. A PR
-  can read caches from its base branch and `main`, but a cache it saved
-  could only be read by that same PR, and it would push `main`'s cache
-  out. With attic up, only the fetcher cache is saved here (above).
-- **Layered keys.** The key is `nix-<os>-<arch>-<hash of locks>-<hash of
-  .nix files>`. A miss falls back to the newest cache with the *same
-  locks* (identical inputs, only local code changed), then to the newest
-  cache of any lock.
-- **Warm evaluation.** `~/.cache/nix` (unpacked flake inputs and the eval
-  cache) is cached with the store.
-- **GC and purge.** The store is GC'd to 5 GB (`gc-max-store-size`)
-  before saving and older `main` caches are purged.
-- **Cachix (optional).** `cachix-name: <name>` under `with:` and
-  `CACHIX_AUTH_TOKEN` as an org secret: `main` pushes, the rest pull.
-
-## Sharding
-
-A repo with a long check splits it over parallel runners with
-`shards: <2 to 4>` under `with:` in its `ci.yml`
-(external-systems/clanServices uses 3).
-
-- Each shard is a job `ci / flake-shard <n>` that builds every N-th
-  check of `checks.<system>` (by name). Shard 0 also evaluates the whole
-  flake and runs the warnings gate (`nix run .#flake-check -- --no-build`).
-  Together they build what `nix flake check` builds.
-- The job `ci / flake-check` then passes only when every shard passed, so
-  the required check and the ruleset stay as they are. With one shard
-  that job is skipped under another name and never stands in for the
-  real check.
-- Each shard joins the tailnet, substitutes and (in the queue) pushes on
-  its own. The queue's reuse of a PR check needs every check job of that
-  PR run to have passed.
-- Worth it when one runner is the limit: a GitHub runner has 4 vCPUs (2
-  cores) and 16 GB, so parallel checks inside one runner barely help.
-  Public repos pay nothing for the extra runners; private repos pay one
-  more job per shard.
-
 ## Costs
 
-- One job per PR push, one per queue entry, `queue` and `publish` on
-  `main` (plus `cache-fill` when the queue reused a PR's check); each GitHub
-  job is billed in whole minutes, so `publish` does docs, Pages and the
-  release in one runner.
-- PR runs of the same branch cancel each other; queue and `main` runs
-  never cancel.
-- Public repos run on GitHub's free minutes; the savings that cost money
-  are in the private repos.
-- Batch merges: `min_entries_to_merge_wait_minutes` in the ruleset lets
-  PRs queued close together share one queue run.
+- Two short jobs per push to `main`: `deploy` (about two minutes) and
+  `release` (seconds, no Nix). A repo with `pages: false` runs `release`
+  only.
+- Nothing per PR, per push to a branch, or per merge attempt.
+- Public repos run on GitHub's free minutes; private repos pay for
+  `release` alone.
 
 ## Private flake inputs
 
 `nix` fetches `github:` inputs through the GitHub API, which ignores git
-credentials and SSH keys, so the workflows give nix a token as
+credentials and SSH keys, so the `deploy` job gives nix a token as
 `access-tokens`. They pick, in order:
 
 1. **GitHub App (recommended).** Create an org-owned GitHub App with
@@ -233,7 +152,7 @@ credentials and SSH keys, so the workflows give nix a token as
 `git+https://` inputs and uv2nix git dependencies (a private org Python
 library in `uv.lock`) go through Nix's git fetcher instead, which ignores
 `access-tokens` and uses git's credentials. When the App or the PAT is
-set, the workflow also points git at the same token
+set, the job also points git at the same token
 (`url.https://x-access-token:<token>@github.com/.insteadOf`); with
 neither, git clones anonymously, which public repos need.
 
@@ -249,8 +168,7 @@ A **deploy key** is an SSH key, so it only works if the input is written
 key into an ssh-agent. That changes the flake for every user and only
 covers one repo per key, so prefer the App.
 
-Fork PRs never receive secrets (`pull_request`, never
-`pull_request_target`), so a stranger's PR can't read them.
+No workflow runs on a pull request, so a stranger's PR can't read them.
 
 ## Ruleset
 
@@ -290,20 +208,8 @@ The org-standard branch ruleset for `main`, the one pkgs runs. New repos get it 
         "strict_required_status_checks_policy": false,
         "do_not_enforce_on_create": false,
         "required_status_checks": [
-          { "context": "ci / flake-check", "integration_id": 15368 }
+          { "context": "local / flake-check" }
         ]
-      }
-    },
-    {
-      "type": "merge_queue",
-      "parameters": {
-        "merge_method": "SQUASH",
-        "grouping_strategy": "ALLGREEN",
-        "max_entries_to_build": 5,
-        "min_entries_to_merge": 1,
-        "max_entries_to_merge": 5,
-        "min_entries_to_merge_wait_minutes": 0,
-        "check_response_timeout_minutes": 60
       }
     }
   ],
@@ -313,24 +219,20 @@ The org-standard branch ruleset for `main`, the one pkgs runs. New repos get it 
 }
 ```
 
-- `merge_queue`: auto-merge puts a green PR in the queue, which runs
-  `ci / flake-check` (`merge_group` in `ci.yml`) on the PR on top of the
-  current `main` and the PRs ahead of it, then fast-forwards `main` to
-  exactly that commit; `publish` relies on it. Two PRs that
-  pass alone can't break `main` together, and no one has to update a
-  branch that fell behind. Squash, because a merge-commit queue conflicts
-  with linear history.
-- `strict_required_status_checks_policy: false`: the queue does the
-  "up to date" job. With `true` and no queue, auto-merge stalls on
-  "Required to update" every time another PR merges first.
+- **`local / flake-check`** is a commit status, posted by `push` with the
+  pusher's own token after a passed `check`. It has no `integration_id`:
+  it does not come from a GitHub App.
+- **No merge queue.** A PR with the status merges at once
+  (`gh pr merge --squash`).
+- `strict_required_status_checks_policy: false`: a branch need not be
+  up to date with `main`. With `true`, every merge would force a rebase
+  and a new check of every other open PR.
 - `bypass_mode: pull_request` lets an admin merge a PR past the rules
   but not push straight to `main`.
-- `integration_id` 15368 is GitHub Actions, so only Actions can satisfy
-  the check.
 - Apply to one repo with
   `gh api -X POST repos/external-systems/<repo>/rulesets --input .github/rulesets/default.json`
-  (or `PUT .../rulesets/<id>` to replace an existing one). Org-wide:
-  Org settings → Repository → Rulesets, targeting all repositories.
+  (or `PUT .../rulesets/<id>` to replace an existing one).
+- GitHub Free: no org rulesets, and no rulesets on private repos.
 
 ## Protecting public repos
 
@@ -338,21 +240,18 @@ The repos are public but only you and your bots contribute.
 
 - **Turn off outside PRs.** Settings → General → Features → Pull
   requests: *Collaborators only*. Anyone can still read and comment, but
-  only collaborators with write access can open PRs. (You can also
-  disable PRs entirely for mirror-like repos.)
-- **CI fails closed.** `flake-check` fails, not skips, for PR authors
-  who aren't the owner, an org member, a collaborator or in
-  `trusted-bots`. A skipped required check would count as passing.
-- **Fork PR approval.** Org settings → Actions → General → *Approval for
-  running fork pull request workflows*: **Require approval for all
-  external contributors**.
-- **Read-only token by default.** Same page → Workflow permissions:
-  **Read repository contents and packages permissions**. The workflows
-  grant `actions: write`, `contents: write` or `pages: write` per job.
+  only collaborators with write access can open PRs.
+- **No workflow runs PR code.** `ci.yml` triggers on pushes to `main`
+  and manual runs only, so a PR, from a fork or not, never starts a job
+  and never sees a secret.
+- **Read-only token by default.** Org settings → Actions → General →
+  Workflow permissions: **Read repository contents and packages
+  permissions**. The workflow grants `contents: write` or `pages: write`
+  per job.
 - **Only collaborators can merge**, and the ruleset makes every change go
-  through a PR with a green `ci / flake-check`.
+  through a PR whose head has `local / flake-check`.
 - **Temporary lockdown.** Org settings → Moderation → Interaction limits
   restricts issues, comments and PRs to collaborators for up to six
   months, e.g. during spam.
-- `pull_request_target` and `workflow_run` run with secrets on untrusted
-  code; never use them in these repos.
+- Never add `pull_request`, `pull_request_target` or `workflow_run`
+  triggers in these repos.

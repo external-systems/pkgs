@@ -60,10 +60,12 @@ in {
             nix run .#sync-locks
             devenv allow          # auto-activation (needs `devenv hook`)
             check                 # nix flake check, inside the shell
+            push                  # instead of git push: posts the status
             devenv up             # live docs :8981 and slides :8982
 
         Then on GitHub: Settings > Pages > Source: GitHub Actions, and
-        apply the branch ruleset (required check "ci / flake-check"):
+        apply the branch ruleset (required status "local / flake-check",
+        posted by `push`):
 
             gh api -X POST repos/external-systems/<repo>/rulesets \
               --input .github/rulesets/default.json

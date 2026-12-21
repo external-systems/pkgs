@@ -7,7 +7,10 @@
   lib,
   pkgs,
   ...
-}: {
+}: let
+  # check.sh, then the repo's own gates. Also the pre-push hook's entry.
+  checkScript = builtins.readFile ./check.sh + lib.concatMapStrings (command: "${command}\n") config.org.check.extraCommands;
+in {
   options.org.check.extraCommands = lib.mkOption {
     type = with lib.types; listOf str;
     default = [];
@@ -22,7 +25,7 @@
 
   config = {
     # Editor tooling for .vscode/settings.json. languages.nix brings nixd
-    # (the language server; nixf diagnostics, the same rules CI runs),
+    # (the language server; nixf diagnostics, the same rules `fmt` runs),
     # statix and deadnix; alejandra is the formatter nixd calls.
     languages.nix.enable = true;
 
@@ -51,20 +54,14 @@
         description = "Format and lint the repo (treefmt, org linters)";
       };
       check = {
-        # The repo's flake-check app (org-pkgs flakeModules.default) fails
-        # on dangerous evaluation warnings; plain nix flake check where a
-        # repo does not have it yet.
-        exec =
-          ''
-            set -euo pipefail
-            if nix eval --raw ".#apps.$(nix eval --raw --impure --expr builtins.currentSystem).flake-check.program" >/dev/null 2>&1; then
-              nix run .#flake-check -- "$@"
-            else
-              nix flake check "$@"
-            fi
-          ''
-          + lib.concatMapStrings (command: "${command}\n") config.org.check.extraCommands;
-        description = "Run every flake check (lint, lock sync, docs, tests) and the repo's org.check.extraCommands; fail on dangerous eval warnings";
+        exec = checkScript;
+        description = "Run every flake check (lint, lock sync, docs, tests) and the repo's org.check.extraCommands; fail on dangerous eval warnings. A passed tree is remembered: the pre-push hook does not check it again";
+      };
+      # The only way a branch reaches GitHub with the status its merge
+      # needs: nothing checks it there.
+      push = {
+        exec = builtins.readFile ./push.sh;
+        description = "check (when this tree has no passed one), git push, then post the commit status local / flake-check the ruleset requires";
       };
       sync-locks = {
         exec = ''nix run .#sync-locks'';
@@ -87,7 +84,7 @@
         exec = ''nix run .#serve-slides'';
         description = "Live slides preview on 127.0.0.1:8982";
       };
-      # flakeModules.vmTests. Manual only: VM tests never run in CI.
+      # flakeModules.vmTests. Manual only: never in `checks`.
       vm-test = {
         exec = ''nix run .#vm-test -- "$@"'';
         description = "Run NixOS VM tests (vm-test --help)";
@@ -115,16 +112,31 @@
     # shell. devenv reads inputs from the repo's own devenv.yaml only, so
     # every repo has `git-hooks.follows: org-pkgs/git-hooks` there
     # (checks.git-hooks enforces it). Entering the shell installs the
-    # hooks into the clone's hooks directory, which all its worktrees
+    # hooks (fmt on commit, check on push) into the clone's hooks directory, which all its worktrees
     # share; each worktree runs its own .pre-commit-config.yaml. A repo
     # adds its own next to these (git-hooks.hooks.<name>).
-    git-hooks.hooks.fmt = {
-      enable = true;
-      name = "fmt";
-      # The flake's own treefmt, as CI runs it: fail on any change.
-      entry = "nix fmt -- --ci";
-      pass_filenames = false;
-      stages = ["pre-commit"];
+    git-hooks.hooks = {
+      fmt = {
+        enable = true;
+        name = "fmt";
+        # The flake's own treefmt: fail on any change.
+        entry = "nix fmt -- --ci";
+        pass_filenames = false;
+        stages = ["pre-commit"];
+      };
+      # The gate: no commit leaves the machine without a passed `check`
+      # of its tree. GitHub Actions runs no check, so this is the only
+      # one. A tree that already passed (`check`, then commit) costs
+      # nothing. Push from inside the shell: org.check.extraCommands may
+      # need its tools.
+      check = {
+        enable = true;
+        name = "check";
+        entry = "${pkgs.writeShellScript "org-check" checkScript} --if-needed";
+        pass_filenames = false;
+        always_run = true;
+        stages = ["pre-push"];
+      };
     };
 
     # `devenv up` serves docs and slides side by side.
