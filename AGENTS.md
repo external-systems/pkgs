@@ -17,20 +17,21 @@ inventory, no clan vars, no fleet policy, no secret, no real address.
 - `templates/default/`: the repo template every org repo starts from, including its `AGENTS.md`.
 - `vm-tests/`: NixOS VM tests, one per file. Built as `legacyPackages.<system>.vmTests.<name>`, never in `checks`.
 - `documentation/docs/`: the docs site. `terranix-design.md` is the design of the terranix standard; `terranix.md` is its reference.
-- `.github/workflows/`: this repo's CI and the reusable `org-ci.yml` every repo calls.
+- `.github/workflows/`: this repo's `ci.yml` and the reusable `org-ci.yml` every repo calls. Both run on `main` only and only publish (docs to Pages, the release tag).
 
 ## Consumers
 - Every org repo locks this flake. A change here reaches a repo only after its `nix flake update org-pkgs` and `sync-locks`.
-- A change to nixpkgs, a flake module, the shell or `org-ci.yml` can break every repo. Before merging one, check it against a consumer: `nix flake check --override-input org-pkgs path:<this worktree>` in that repo (one command, never committed).
+- A change to nixpkgs, a flake module, the shell (its hooks, `check`, `push`) or `org-ci.yml` can break every repo. Before merging one, check it against a consumer: `nix flake check --override-input org-pkgs path:<this worktree>` in that repo (one command, never committed).
 - Merge order: pkgs first, then each consumer bumps its input in its own PR.
 
 ## Tool loop
 - The shell is devenv. If `DEVENV_ROOT` is unset, run commands with `devenv shell -- <cmd>`.
 - `git add -A` before any `nix` command (Nix only sees tracked files).
 - `fmt`, then `check`. Both must pass before a change is done.
+- The check is local: GitHub Actions runs none. The `pre-push` hook runs `check` when the commit's tree has no passed one. Push with `push`, never bare `git push`: it posts the commit status `local / flake-check` the ruleset requires. Never skip a hook.
 - Build what you touched: `nix build .#<package>`.
-- CI is for checks only: nothing in `checks` may build an image or boot a VM. The image's content check is `nix build .#nixos-image-hcloud-check`, by hand.
-- VM tests: `vm-test --list`, `vm-test <name>` (local KVM) or `vm-test <name> --remote`. Never in CI.
+- `check` runs on every push: nothing in `checks` may build an image or boot a VM. The image's content check is `nix build .#nixos-image-hcloud-check`, by hand.
+- VM tests: `vm-test --list`, `vm-test <name>` (local KVM) or `vm-test <name> --remote`. Never in `checks`.
 - A terranix module change: `checks.terranix-module` validates the fixture stacks offline. A provider change is proven live from external-systems/infrastructure (its test cycle), before the PR merges.
 
 ## Rules

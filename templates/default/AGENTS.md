@@ -9,7 +9,7 @@ CHANGE ME: one paragraph on what this repo is.
 - `devenv.yaml` + `devenv.lock` + `devenv.nix`: the dev shell. The org shell comes from external-systems/pkgs (`org-pkgs/devenv` in devenv.yaml).
 - `vm-tests/`: NixOS VM tests, one `nixosLib.runTest` module per file (flakeModules.vmTests from org-pkgs). Built as `legacyPackages.<system>.vmTests.<name>`, never in `checks`.
 - `documentation/`: MkDocs site (`docs/*.md`) and reveal.js deck (`slides/slides.md`). The MkDocs config and the deck's index.html are generated.
-- `.github/workflows/ci.yml`: the org standard CI, calling the org-ci reusable workflow in external-systems/pkgs. `nix flake check` on PRs (not drafts) and the merge queue; on main pushes, `publish`: the Pages deploy and the `<major>.<minor>.<commits>` release tag (the queue already checked that commit). Change CI only in pkgs, never here. `.github/rulesets/default.json`: the org branch ruleset (required check `ci / flake-check`).
+- `.github/workflows/ci.yml`: the org standard CI, calling the org-ci reusable workflow in external-systems/pkgs. On pushes to `main` only: the Pages deploy and the `<major>.<minor>.<commits>` release tag. Nothing runs on a pull request and nothing there runs `nix flake check`. Change CI only in pkgs, never here. `.github/rulesets/default.json`: the org branch ruleset (required status `local / flake-check`).
 - `.vscode/`: nixd (Nix language server) settings, resolved from this flake's own inputs and `debug` options; nixd and alejandra come from the devenv shell.
 
 ## Tool loop
@@ -22,6 +22,7 @@ CHANGE ME: one paragraph on what this repo is.
 ## Rules
 - Load the `nix-style` skill before editing any `.nix` file.
 - No dev-only inputs: tooling comes from org-pkgs. A test-only input that must not reach consumers is the rare case for a dev partition (ask first).
-- Work on a branch and open a PR. Never push to `main`; the ruleset requires a PR with a green `ci / flake-check`.
-- VM tests run only by hand (`vm-test`), never in CI or `checks`; they stay hermetic (no network, fake secrets built at build time).
+- Work on a branch and open a PR. Never push to `main`; the ruleset requires a PR whose head has the status `local / flake-check`.
+- The check is local. The `pre-push` hook runs `check` when the commit's tree has no passed one. Push with `push`, never bare `git push`: it posts that status. Never skip a hook (`--no-verify`).
+- VM tests run only by hand (`vm-test`), never in `checks`; they stay hermetic (no network, fake secrets built at build time).
 - Never commit build output (`result*`, `_site/`, `site/`): docs and slides are built and deployed by CI.

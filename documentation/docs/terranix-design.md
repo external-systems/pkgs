@@ -228,7 +228,7 @@ little as Karpenter accepts.
 | Dev machine | everything, and the only one for the management cluster's own stacks. It stays as the break-glass path | the 1Password approval |
 | Argo Workflows on the management cluster | plans on PRs, applies after merge, drift detection, test cycles | none for test; a required reviewer for production |
 | tofu-controller | only stacks nothing reads facts from, after a proof on a test stack | its plan approval |
-| GitHub Actions | `flake-check` only | |
+| GitHub Actions | docs deploy and release only; `flake-check` runs locally | |
 
 State is not in the cluster, so any runner that holds the credentials
 can pick up any stack. A cluster that manages the stack it lives in can

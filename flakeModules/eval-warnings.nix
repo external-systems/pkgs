@@ -1,5 +1,5 @@
 # The evaluation-warning gate: `nix run .#flake-check` (the devenv `check`
-# script and org-ci's flake-check job) runs `nix flake check`, keeps its
+# script and with it the pre-push hook) runs `nix flake check`, keeps its
 # log and then sorts the evaluation warnings. Ordinary ones (deprecations,
 # renames) are listed and pass; a warning matching a dangerous pattern
 # (config that is silently ignored, removed or insecure) fails the run.

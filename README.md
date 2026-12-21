@@ -27,11 +27,11 @@ the fleet flakes (external-systems/home) used to build themselves: the
 
 ## CI
 
-`.github/workflows/org-ci.yml` is the org CI every repo calls: `nix
-flake check` on PRs (not drafts) and the merge queue, then one `publish`
-job on main (docs to Pages, release tag) that trusts the queue's run of
-the same commit. The cache is attic over the org tailnet, with the
-GitHub Actions cache as the fallback. See
+The check is local: the org shell's `pre-push` hook runs `check` (`nix
+flake check`), and `push` posts the commit status `local / flake-check`
+the ruleset requires. `.github/workflows/org-ci.yml` is the org workflow
+every repo calls, on `main` only: the docs to Pages and the release tag.
+Nothing runs on a pull request. See
 [documentation/docs/ci.md](documentation/docs/ci.md).
 
 ## Consuming
