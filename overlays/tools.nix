@@ -9,4 +9,5 @@ final: _prev: {
   kubernetes-mcp-server = final.callPackage ../pkgs/kubernetes-mcp-server/package.nix {};
   longhornctl = final.callPackage ../pkgs/longhornctl/package.nix {};
   varlock = final.callPackage ../pkgs/varlock/package.nix {};
+  varlock-plugins = final.callPackage ../pkgs/varlock-plugins/package.nix {};
 }

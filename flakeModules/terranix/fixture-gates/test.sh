@@ -34,7 +34,7 @@ chmod +x "$bin"/*
 export PATH="$bin:$PATH"
 
 export STACK=prod HAS_FACTS=true ENV_SCHEMA_DIR=infra CLI_NAMES="" TEARDOWN_CHECKS=true CLI=true
-export RUNNER="$bin/runner" VARLOCK="$bin/varlock" CONFIG="$PWD/config.tf.json"
+export RUNNER="$bin/runner" VARLOCK="$bin/varlock" CONFIG="$PWD/config.tf.json" VARLOCK_PLUGINS="$PWD/plugins"
 export SERIAL="$PWD/serial.json"
 echo '{"hcloud_server":["server_type"]}' >"$SERIAL"
 touch "$CONFIG"
@@ -61,7 +61,7 @@ echo '_: {}' >infra/prod/default.nix
 echo '{}' >flake.lock
 echo '{}' >flake.nix
 # The test's own files and the workdir, as in a real repo.
-printf '.tofu/\nout\nerr\nplan.json\n' >.gitignore
+printf '.tofu/\n.devenv/\nout\nerr\nplan.json\n' >.gitignore
 git add -A
 git commit -q -m one
 git update-ref refs/remotes/origin/main HEAD

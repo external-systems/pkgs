@@ -220,6 +220,8 @@ in {
           RUNNER = "${runner}/bin/tofu-${name}-run";
           CLI_NAMES = lib.concatStringsSep " " (lib.attrNames cli);
           VARLOCK = "${varlock}/bin/varlock";
+          # The pinned plugins, linked where the .env.schema names them.
+          VARLOCK_PLUGINS = "${pkgs.callPackage ../../pkgs/varlock-plugins/package.nix {}}";
         };
         text = builtins.readFile ./tofu-stack.sh;
       })

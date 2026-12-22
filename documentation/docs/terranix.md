@@ -205,6 +205,13 @@ cycle is `up`, the tests, `down`: two approvals (was about nine).
 reads the plan before it applies. varlock is a Nix package of org-pkgs
 (`pkgs.varlock`, also `org.terranix.varlock` in the shell), one version
 for the wrappers and the shell, no download per run.
+Its plugins are pinned the same way (`pkgs.varlock-plugins`, by hash):
+the org shell and the `tofu-<stack>` wrappers link them to
+`.devenv/state/varlock-plugins`, and a schema names one by path,
+`# @plugin(../../../.devenv/state/varlock-plugins/1password-plugin)`
+from `infra/_env/<env>/`, `./.devenv/...` from the repo root. A schema
+that names the npm package instead (`@plugin(@varlock/1password-plugin@2.0.6)`)
+makes varlock download code at run time that then sees every secret.
 
 Provider leftovers are repo knowledge, so the repo lists them per stack
 in the flake. They run in the repo root inside the stack's own
