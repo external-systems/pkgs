@@ -54,14 +54,18 @@ for m in "$@"; do
   # that answers on SSH: the tailnet before `internet`), then the
   # machine's clan.core.networking.targetHost.
   port=22
+  network=false
   address="$(nix eval --raw ".#clan.inventory.machines.$m.deploy.targetHost" 2>/dev/null || true)"
   if [ -z "$address" ]; then
     peers="$(nix eval --json ".#clan.exports" 2>/dev/null | jq -r --arg m "$m" "$peers_of" || true)"
     while IFS=$'\t' read -r peer peer_port; do
       [ -n "$peer" ] || continue
-      if ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o Port="$peer_port" "$peer" true 2>/dev/null; then
+      # accept-new: a machine's name on a network is new the first time
+      # (the clan CLI trusts on first use too); a changed key still fails.
+      if ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o Port="$peer_port" "$peer" true 2>/dev/null; then
         address="$peer"
         port="$peer_port"
+        network=true
         echo "== $m: reached over a clan network"
         break
       fi
@@ -75,9 +79,15 @@ for m in "$@"; do
     exit 1
   fi
   target="${address%%\?*}"
+  # ssh takes an IPv6 literal bare, the clan address format in brackets
+  # (root@[2001:db8::1]); nixos-rebuild gets the address as written.
+  ssh_target="${target//[\[\]]/}"
   sshopts=(-o ConnectTimeout=10)
   if [ "$port" != 22 ]; then
     sshopts+=(-o "Port=$port")
+  fi
+  if $network; then
+    sshopts+=(-o StrictHostKeyChecking=accept-new)
   fi
   if [ "$target" != "$address" ]; then
     IFS='&' read -ra pairs <<<"${address#*\?}"
@@ -88,7 +98,7 @@ for m in "$@"; do
   export NIX_SSHOPTS="${sshopts[*]}"
   # The remote command is meant to be built here: fixed words only.
   # shellcheck disable=SC2029
-  remote() { ssh "${sshopts[@]}" "$target" "$@"; }
+  remote() { ssh "${sshopts[@]}" "$ssh_target" "$@"; }
 
   if [ "$mode" = switch ]; then
     echo "== $m: clan machines update (switch)"
