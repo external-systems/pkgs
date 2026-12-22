@@ -121,8 +121,10 @@ The `release` job tags `<major>.<minor>.<patch>`:
 An existing tag is left alone, so re-running a job is safe.
 
 Re-running `deploy` is safe too: its Pages artifact is named per attempt
-(`github-pages-<attempt>`). A failed deploy is usually GitHub's side
-("Found 0 artifact(s)" right after a finished upload): re-run the job.
+(`github-pages-<attempt>`). Now and then GitHub does not list the
+artifact right after its upload ("No artifacts named github-pages-1
+were found"): the job waits 30 seconds and tries the deploy once more.
+A deploy that fails twice is re-run by hand.
 
 ## Costs
 
