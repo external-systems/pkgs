@@ -77,9 +77,15 @@ flake locks another clan-core than the one clanServices' own
 ## deploy
 
 ```sh
-deploy <machine>...            # build, vars upload, nixos-rebuild boot, reboot, check
-deploy --switch <machine>...   # build, clan machines update (no reboot), check
+deploy boot <machine>...     # build, vars upload, nixos-rebuild boot, reboot, check
+deploy switch <machine>...   # build, clan machines update (no reboot), check
 ```
+
+The mode is always named: there is no default, so no reboot and no live
+switch happens by accident. Tab completes the mode, then the machines
+of the clan inventory that are not yet on the line (bash, in the devenv
+shell; the first Tab after the flake or the fleet changed takes a few
+seconds, the names are then kept in `.devenv/state/deploy-machines`).
 
 Per machine, one at a time, in the order given:
 
@@ -88,10 +94,10 @@ Per machine, one at a time, in the order given:
    the machines before it in the list already run the new system.
    `check` builds every machine (`org.clan.machineChecks`), so a build
    that fails for all shows before any deploy.
-2. Default: `clan vars upload`, `nixos-rebuild boot` built here, reboot,
+2. `boot`: `clan vars upload`, `nixos-rebuild boot` built here, reboot,
    wait for a new boot id. A machine that already booted this system is
    not rebooted again, so a deploy that stopped halfway can be run again
-   with the same list. `--switch`: `clan machines update
+   with the same list. `switch`: `clan machines update
    --build-host localhost` (vars upload and switch).
 3. Check `/run/current-system` is the system just built; otherwise stop
    before the next machine.
@@ -108,10 +114,10 @@ The address is found in the clan CLI's own order:
 3. `clan.core.networking.targetHost` of the machine: the fallback on the
    underlay.
 
-Use the default for the first deploy of a machine that booted the org
+Use `boot` for the first deploy of a machine that booted the org
 image, the kernel, the boot loader, the network, and when in doubt;
-`--switch` for a service, a package or a setting. `deploy` refuses to
-reboot the machine it runs on (`--switch` it, then reboot yourself).
+`switch` for a service, a package or a setting. `deploy` refuses to
+reboot the machine it runs on (`deploy switch` it, then reboot yourself).
 Never `clan machines install` on a machine that booted the org image: it
 formats the disk.
 

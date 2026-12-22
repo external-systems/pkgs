@@ -1,12 +1,14 @@
 # shellcheck shell=bash
-# deploy [--switch] <machine>...: the org's way a clan machine changes,
-# one machine at a time, in the order given. Per machine:
+# deploy boot|switch <machine>...: the org's way a clan machine changes,
+# one machine at a time, in the order given. The mode is always named:
+# no default, so no reboot and no live switch happens by accident.
+# Per machine:
 #   1. build its system here (attic as cache); a failure stops before
 #      this machine changes. Machines are built one by one, not all
 #      first: the machines before it already run the new system
-#   2. default: clan vars upload, nixos-rebuild boot (built here), reboot,
+#   2. boot: clan vars upload, nixos-rebuild boot (built here), reboot,
 #      wait for a new boot; a machine that already booted this system
-#      is not rebooted again. --switch: clan machines update
+#      is not rebooted again. switch: clan machines update
 #      --build-host localhost (vars upload and switch, no reboot)
 #   3. check it runs the system just built, or stop before the next
 # Never `clan machines install` (it formats the disk). The machine's
@@ -17,15 +19,22 @@
 # The devenv script puts nix, jq, nixos-rebuild, ssh and `clan` on PATH.
 set -euo pipefail
 
-mode=boot
-if [ "${1:-}" = --switch ]; then
-  mode=switch
-  shift
-fi
-if [ $# -eq 0 ]; then
-  echo "usage: deploy [--switch] <machine>... (one at a time, in the order given)" >&2
+usage() {
+  echo "usage: deploy boot|switch <machine>... (one at a time, in the order given)" >&2
+  echo "  boot    install the new system and reboot into it" >&2
+  echo "  switch  activate the new system now, no reboot" >&2
   exit 2
-fi
+}
+mode=${1:-}
+case "$mode" in
+boot | switch) shift ;;
+--switch)
+  echo "deploy: --switch is gone: name the mode first, deploy switch <machine>..." >&2
+  usage
+  ;;
+*) usage ;;
+esac
+if [ $# -eq 0 ]; then usage; fi
 cd "$DEVENV_ROOT"
 
 # jq: the peers of machine $m on every exported clan network, highest
@@ -109,7 +118,7 @@ for m in "$@"; do
   else
     # A reboot of the machine this runs on would end the deploy halfway.
     if [ "$(remote cat /etc/machine-id)" = "$(cat /etc/machine-id 2>/dev/null)" ]; then
-      echo "deploy: $m is this machine; use --switch, or boot it yourself" >&2
+      echo "deploy: $m is this machine; use deploy switch, then reboot it yourself" >&2
       exit 1
     fi
     echo "== $m: clan vars upload"

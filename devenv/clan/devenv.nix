@@ -7,10 +7,10 @@
 #                          .env.schema loaded by `varlock run`: the sops
 #                          admin key reaches clan only, one 1Password
 #                          approval per call
-#   deploy [--switch] <m>  build a machine, then change it: boot and
-#                          reboot (default) or clan machines update
-#                          (--switch); check it runs the new system
-#                          (deploy.sh)
+#   deploy boot|switch <m> build a machine, then change it: boot and
+#                          reboot, or clan machines update (switch);
+#                          check it runs the new system (deploy.sh).
+#                          Tab completes the mode, then the machines
 #
 # On entry it builds clan-cli into $DEVENV_STATE/clan-cli and copies the
 # repo's admin SSH public keys (keys/*.pub) to
@@ -55,7 +55,7 @@ in {
         '';
       };
       deploy = {
-        description = "deploy [--switch] <machine>...: per machine: build it, then boot and reboot (default) or clan machines update (--switch), and check it runs the new system";
+        description = "deploy boot|switch <machine>...: per machine: build it, then boot and reboot (boot) or clan machines update (switch), and check it runs the new system";
         exec = builtins.readFile ./deploy.sh;
       };
     };
@@ -80,6 +80,31 @@ in {
           # pass on, and the script would read 1Password on every Tab.
           _clan_complete() { _python_argcomplete "$DEVENV_STATE/clan-cli/bin/clan" "$2" "$3"; }
           complete -o nospace -o default -o bashdefault -F _clan_complete clan
+        fi
+        # Tab for `deploy`: the mode first, then the machines not yet
+        # named. The names are the clan inventory's, evaluated once and
+        # kept in $DEVENV_STATE until the flake or the fleet changes (the
+        # first Tab after a change takes a few seconds).
+        _deploy_complete() {
+          local cur=''${COMP_WORDS[COMP_CWORD]} cache="$DEVENV_STATE/deploy-machines" stale=false f w names
+          if [ "$COMP_CWORD" -eq 1 ]; then
+            mapfile -t COMPREPLY < <(compgen -W "boot switch" -- "$cur")
+            return
+          fi
+          for f in flake.nix flake.lock inventory.nix inventory.json fleet.nix machines; do
+            if [ "$DEVENV_ROOT/$f" -nt "$cache" ]; then stale=true; fi
+          done
+          if $stale && nix eval --raw "$DEVENV_ROOT#clan.inventory.machines" --apply 'm: builtins.concatStringsSep " " (builtins.attrNames m)' >"$cache.new" 2>/dev/null; then
+            mv "$cache.new" "$cache"
+          fi
+          names=" $(cat "$cache" 2>/dev/null) "
+          for w in "''${COMP_WORDS[@]:2:COMP_CWORD-2}"; do
+            names=''${names/ $w / }
+          done
+          mapfile -t COMPREPLY < <(compgen -W "$names" -- "$cur")
+        }
+        if [ -n "''${BASH_VERSION:-}" ]; then
+          complete -F _deploy_complete deploy
         fi
       fi
       # Admin public keys where ssh accepts them (mode 0600), named by
