@@ -186,6 +186,19 @@
         deleteProtection.except = ["gone"];
       };
     };
+    # The admins' key from the repo's file: a literal, no variable.
+    keyedStack = tl.mkStack {
+      inherit pkgs;
+      name = "prod-static";
+      module = {infra.hcloud.enable = true;};
+      state = localState;
+      envSchemaDir = "infra";
+      extraArgs = {
+        inherit fleet;
+        infra = join;
+        adminSshPublicKey = "ssh-ed25519 AAAAfixture admin";
+      };
+    };
     # One object named in `except` loses both protections; the rest keep them.
     exceptStack = tl.mkStack {
       inherit pkgs;
@@ -362,6 +375,11 @@
       jq -e '.resource.hcloud_primary_ip["fx-s1-v4"] | (has("delete_protection") or (.lifecycle | has("prevent_destroy"))) | not' $e
       jq -e '.resource.hcloud_floating_ip.static4 | (has("delete_protection") or (.lifecycle | has("prevent_destroy"))) | not' $e
       jq -e '.resource.hcloud_server["fx-s0"] | .delete_protection == true and .lifecycle.prevent_destroy == true' $e
+      k=${keyedStack.configuration}
+      jq -e '.locals.admin_ssh_public_key == "ssh-ed25519 AAAAfixture admin" and (.variable | has("admin_ssh_public_key") | not)' $k
+      jq -e '.resource.hcloud_ssh_key.admin.public_key == "''${local.admin_ssh_public_key}"' $k
+      jq -e '.locals.admin_ssh_public_key == "''${var.admin_ssh_public_key}" and (.variable | has("admin_ssh_public_key"))' $p
+      ls ${keyedStack.validate} >/dev/null
       # What a run needs from the stack's .env.schema, and what a
       # resize must not do to two servers at once.
       test ${lib.escapeShellArg (toString staticStack.requiredEnv)} = "TF_VAR_admin_cidrs TF_VAR_admin_ssh_public_key TF_VAR_state_passphrase TF_VAR_storage_box_backup_k8s_password TF_VAR_storage_box_backup_password HCLOUD_TOKEN"

@@ -326,7 +326,7 @@ in {
 
       aws_key_pair.admin = {
         key_name = "${fleet.meta.name}-${stack}-admin";
-        public_key = "\${var.admin_ssh_public_key}";
+        public_key = "\${local.admin_ssh_public_key}";
         tags = tags "${fleet.meta.name}-${stack}-admin";
       };
 

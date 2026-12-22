@@ -86,6 +86,11 @@
       then schemaNames "${dirOf file}/${lib.head (imported line)}"
       else [])
     lines;
+  # Where a stack without an environment finds its admin keys.
+  envName = environment:
+    if environment == null
+    then "default"
+    else environment;
   # A stack's own .env.schema, else the repo's one for every stack.
   envSchemaDirOf = name:
     if builtins.pathExists "${root}/${name}/.env.schema"
@@ -242,6 +247,25 @@ in {
       description = "Module args every stack gets (a repo's own data).";
     };
 
+    adminKeys = mkOption {
+      type = types.attrsOf (types.coercedTo types.path lib.singleton (types.nonEmptyListOf types.path));
+      default = {};
+      example = lib.literalExpression "{ prod = [../keys/prod.pub ../keys/prod-old.pub]; }";
+      description = ''
+        Per environment (a stack's `environment`; "default" for stacks
+        without one), the admin SSH public keys: one file, or a list.
+        The first is the one source of the admins' key: a stack of that
+        environment uploads it as the key new servers get (no
+        TF_VAR_admin_ssh_public_key), and an infra clan's deploy
+        addresses name it. An infra clan's machines accept all of them
+        for root. A list is how a key changes without a lockout: list
+        the new key second and deploy every machine, then put it first
+        and drop the old one. The private halves live in 1Password,
+        served by its SSH agent. Keep the files in keys/
+        (org-pkgs/devenv/clan copies keys/*.pub where ssh accepts them).
+      '';
+    };
+
     join = mkOption {
       type = types.raw;
       readOnly = true;
@@ -315,6 +339,11 @@ in {
             lib.optionalAttrs hasFleet {
               inherit (cfg) fleet;
               infra = join;
+            }
+            // lib.optionalAttrs (cfg.adminKeys ? ${envName s.environment}) {
+              # Type and key only: a provider replaces its key object
+              # when the comment changes, and the comment is no key.
+              adminSshPublicKey = lib.concatStringsSep " " (lib.take 2 (lib.splitString " " (lib.fileContents (lib.head cfg.adminKeys.${envName s.environment}))));
             }
             // cfg.extraArgs
             // s.extraArgs;
