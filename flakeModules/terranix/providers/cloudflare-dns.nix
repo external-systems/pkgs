@@ -89,6 +89,7 @@ in {
       // lib.concatMapAttrs recordsFor (lib.filterAttrs (_: machine: addresses ? ${machine}) dns.aliases);
 
     infra = {
+      env = ["CLOUDFLARE_API_TOKEN"];
       # A record of one of this stack's names. flarectl reads
       # CF_API_TOKEN, the provider CLOUDFLARE_API_TOKEN.
       teardownChecks.dns = ''CF_API_TOKEN="$CLOUDFLARE_API_TOKEN" ${flarectl} dns list --zone ${lib.escapeShellArg dns.zone} | grep -E ${lib.escapeShellArg ownNames} || true'';

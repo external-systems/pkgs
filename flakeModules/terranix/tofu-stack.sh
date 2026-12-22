@@ -5,17 +5,30 @@
 #
 #   tofu-<stack> --plan [args]     init, plan saved to .tofu/<stack>/tfplan, summary
 #   tofu-<stack> --destroy [args]  the same, for a destroy of the whole stack
-#   tofu-<stack> --apply           apply that saved plan, then write (or drop) facts
+#   tofu-<stack> --apply [--allow-destroy] [--allow-parallel]
+#                                  apply that saved plan, then write (or drop) facts
 #   tofu-<stack> --up              test stacks: plan and apply in one step
 #   tofu-<stack> --down            test stacks: destroy in one step, then the teardown check
 #   tofu-<stack> --teardown-check  the state is empty and the stack's teardownChecks find nothing
 #   tofu-<stack> --facts           write infra/<stack>/facts.json from the `facts` output
 #   tofu-<stack> --cli <name> ...  a provider CLI of the stack (hcloud, flarectl, ...)
-#   tofu-<stack> <tofu args>       any other tofu command
+#   tofu-<stack> <tofu args>       a tofu command that only reads (show,
+#                                  output, state list, ...); any other
+#                                  needs TERRANIX_OWNER=1
+#
+# What apply refuses on a stack that is no test stack:
+#   - on main, with uncommitted .nix, infra/ or flake.lock changes, with a
+#     plan of another config or an old one
+#   - from a branch that lacks origin/main: it would undo what merged since
+#   - a plan that destroys or replaces something, without --allow-destroy
+#     (the owner's word: the plan names each object)
+#   - a plan that stops more than one machine (a resize), without
+#     --allow-parallel: plan one with -target
 #
 # From the flake: STACK, CONFIG (the config.tf.json store path), TEST,
 # HAS_FACTS, ENV_SCHEMA_DIR, RUNNER, VARLOCK, CLI_NAMES. From the caller:
-# TERRANIX_PLAN_MAX_AGE (seconds, default 1800).
+# TERRANIX_PLAN_MAX_AGE (seconds, default 1800), TERRANIX_OWNER (1: the
+# owner runs a tofu command that changes the stack or its state).
 
 root="$(git rev-parse --show-toplevel)"
 workdir="$root/.tofu/$STACK"
@@ -54,8 +67,40 @@ gate_branch() {
     echo "$1 refuses on main: apply from the PR branch, commit facts.json there, then merge" >&2
     exit 1
   fi
-  if ! git -C "$root" diff --quiet HEAD -- '*.nix' 'infra/**' ":!$facts"; then
-    echo "$1 refuses with uncommitted changes to .nix or infra/ files: commit them, then plan again" >&2
+  if ! git -C "$root" diff --quiet HEAD -- '*.nix' 'infra/**' flake.lock ":!$facts"; then
+    echo "$1 refuses with uncommitted changes to .nix, infra/ or flake.lock: commit them, then plan again" >&2
+    exit 1
+  fi
+  # A branch cut before the last merge would apply the old fleet and
+  # undo that merge. Test stacks live on throwaway branches.
+  if [ "$TEST" != true ] && git -C "$root" rev-parse -q --verify origin/main >/dev/null; then
+    git -C "$root" fetch -q origin main 2>/dev/null || echo "warning: cannot fetch origin/main; comparing with the local copy" >&2
+    if ! git -C "$root" merge-base --is-ancestor origin/main HEAD; then
+      echo "$1 refuses: this branch lacks commits of origin/main, so it would undo what merged since. Merge or rebase onto origin/main, then plan again" >&2
+      exit 1
+    fi
+  fi
+}
+
+# What a plan must not do unasked, on a stack that is no test stack
+# (the runner wrote both lists at plan time).
+gate_plan() {
+  local destroy="$1" parallel="$2"
+  [ "$TEST" != true ] || return 0
+  if [ ! -f "$workdir/tfplan.destroys" ] || [ ! -f "$workdir/tfplan.serial" ]; then
+    echo "apply refuses: the plan has no record of what it destroys; plan again" >&2
+    exit 1
+  fi
+  if [ -s "$workdir/tfplan.destroys" ] && [ "$destroy" != true ]; then
+    echo "apply refuses: the plan destroys or replaces" >&2
+    sed 's/^/  /' "$workdir/tfplan.destroys" >&2
+    echo "Show the owner; with their word: apply $STACK --allow-destroy" >&2
+    exit 1
+  fi
+  if [ "$(wc -l <"$workdir/tfplan.serial")" -gt 1 ] && [ "$parallel" != true ]; then
+    echo "apply refuses: the plan stops these machines at the same time" >&2
+    sed 's/^/  /' "$workdir/tfplan.serial" >&2
+    echo "One per apply: plan $STACK -target=<address>. All at once on purpose: apply $STACK --allow-parallel" >&2
     exit 1
   fi
 }
@@ -93,6 +138,19 @@ case "${1:-}" in
     plan destroy "$@"
     ;;
   --apply)
+    shift
+    allow_destroy=false
+    allow_parallel=false
+    for arg in "$@"; do
+      case "$arg" in
+        --allow-destroy) allow_destroy=true ;;
+        --allow-parallel) allow_parallel=true ;;
+        *)
+          echo "apply: unknown argument $arg (--allow-destroy, --allow-parallel)" >&2
+          exit 2
+          ;;
+      esac
+    done
     gate_branch apply
     if [ ! -f "$workdir/tfplan" ] || [ ! -f "$meta" ]; then
       echo "no saved plan: run 'plan $STACK' (or 'destroy $STACK') and read it first" >&2
@@ -110,6 +168,8 @@ case "${1:-}" in
       echo "apply refuses: the plan is ${age}s old (max ${max_age}s); plan again" >&2
       exit 1
     fi
+    # A destroy plan (`destroy <stack>`) is meant as a whole.
+    [ "$mode" = destroy ] || gate_plan "$allow_destroy" "$allow_parallel"
     run apply "$mode"
     rm -f "$workdir/tfplan" "$meta"
     stage_facts "$mode"
@@ -149,6 +209,18 @@ case "${1:-}" in
     stage_facts apply
     ;;
   *)
+    # Only commands that read. apply, destroy, import, state mv/rm/push,
+    # taint, force-unlock and the like skip every gate above: the
+    # owner's, with TERRANIX_OWNER=1.
+    case "${1:-} ${2:-}" in
+      " " | "-help " | "--help " | "-version " | "--version " | "version "* | "validate "* | "show "* | "output "* | "providers "* | "graph "* | "init " | "state list"* | "state show"* | "state pull"*) ;;
+      *)
+        if [ "${TERRANIX_OWNER:-}" != 1 ]; then
+          echo "tofu-$STACK: 'tofu $*' can change the stack or its state and skips the apply gates. Use plan and apply; the owner runs it with TERRANIX_OWNER=1" >&2
+          exit 1
+        fi
+        ;;
+    esac
     run tofu "$@"
     ;;
 esac

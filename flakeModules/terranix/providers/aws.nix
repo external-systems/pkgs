@@ -190,6 +190,11 @@ in {
         assertion = lib.all (m: m.addressStack == null) (lib.attrValues machines);
         message = "stack ${stack}: infra.aws has one lifecycle only; its machines cannot set addressStack yet";
       }
+      {
+        # The teardown checks and the names find objects by these tags.
+        assertion = lib.all (m: !lib.any (label: lib.elem label ["Name" "clan" "stack"]) (lib.attrNames m.labels)) (lib.attrValues machines);
+        message = "stack ${stack}: a machine's labels cannot set the tags Name, clan or stack (infra.aws sets them)";
+      }
     ];
 
     terraform.required_providers.aws = {
@@ -420,6 +425,12 @@ in {
       };
 
       cli.aws = aws;
+      claimed = {
+        machines = lib.attrNames machines;
+        # One lifecycle: a machine's addresses are its instance's.
+        addressed = lib.attrNames machines;
+        entries = lib.attrNames floating;
+      };
     };
   };
 }
