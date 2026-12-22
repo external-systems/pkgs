@@ -2,9 +2,11 @@
 # deploy [--switch] <machine>...: the org's way a clan machine changes,
 # one machine at a time, in the order given. Per machine:
 #   1. build its system here (attic as cache); a failure stops before
-#      anything changes
+#      this machine changes. Machines are built one by one, not all
+#      first: the machines before it already run the new system
 #   2. default: clan vars upload, nixos-rebuild boot (built here), reboot,
-#      wait for a new boot. --switch: clan machines update
+#      wait for a new boot; a machine that already booted this system
+#      is not rebooted again. --switch: clan machines update
 #      --build-host localhost (vars upload and switch, no reboot)
 #   3. check it runs the system just built, or stop before the next
 # Never `clan machines install` (it formats the disk). The machine's
@@ -112,6 +114,12 @@ for m in "$@"; do
     fi
     echo "== $m: clan vars upload"
     clan vars upload "$m"
+    # Run again after a failure further down the list: the machines
+    # already done stay up (a changed var changes the system too).
+    if [ "$(remote readlink /run/booted-system)" = "$built" ] && [ "$(remote readlink /run/current-system)" = "$built" ]; then
+      echo "== $m: already booted into $built: no reboot"
+      continue
+    fi
     echo "== $m: nixos-rebuild boot"
     nixos-rebuild boot --flake ".#$m" --target-host "$target"
     echo "== $m: reboot"

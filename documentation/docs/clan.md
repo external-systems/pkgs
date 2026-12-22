@@ -38,6 +38,17 @@ clan command (`clan ssh`, `clan vars upload`, `clan machines update`)
 and `deploy` read it, so they offer the one admin key. No address is
 written by hand.
 
+Every machine sets that same key as root's authorized key, from the
+repo, at every deploy. The key a server gets from the provider at its
+first boot is only how the first deploy gets in: to change the admin
+key, put the new `keys/<environment>.pub` in a PR, deploy with the old
+key still in the agent, then switch the agent.
+
+With a `clanServices` input, `checks.clan-core-pin` fails when the
+flake locks another clan-core than the one clanServices' own
+`flake.lock` holds: the two move in one PR. The join is published as
+`flake.lib.infra`.
+
 ## Admin keys and the 1Password agent
 
 - The admin key's private half lives in 1Password; its public half is
@@ -63,9 +74,14 @@ deploy --switch <machine>...   # build, clan machines update (no reboot), check
 Per machine, one at a time, in the order given:
 
 1. Build its system here (attic as cache). A failure stops before
-   anything changes.
+   this machine changes. Machines are built one by one, not all first:
+   the machines before it in the list already run the new system.
+   `check` builds every machine (`org.clan.machineChecks`), so a build
+   that fails for all shows before any deploy.
 2. Default: `clan vars upload`, `nixos-rebuild boot` built here, reboot,
-   wait for a new boot id. `--switch`: `clan machines update
+   wait for a new boot id. A machine that already booted this system is
+   not rebooted again, so a deploy that stopped halfway can be run again
+   with the same list. `--switch`: `clan machines update
    --build-host localhost` (vars upload and switch).
 3. Check `/run/current-system` is the system just built; otherwise stop
    before the next machine.
