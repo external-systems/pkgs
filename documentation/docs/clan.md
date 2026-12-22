@@ -70,6 +70,18 @@ Per machine, one at a time, in the order given:
 3. Check `/run/current-system` is the system just built; otherwise stop
    before the next machine.
 
+The address is found in the clan CLI's own order:
+
+1. `inventory.machines.<m>.deploy.targetHost`, when set. It wins over
+   every network, so a repo that wants its machines reached over a
+   network leaves it unset.
+2. The clan networks a service exports, highest priority first: the
+   first peer of the machine that answers on SSH. The tailnet
+   (clanServices `headscale`, priority 2500) comes before clan-core's
+   `internet` (2000).
+3. `clan.core.networking.targetHost` of the machine: the fallback on the
+   underlay.
+
 Use the default for the first deploy of a machine that booted the org
 image, the kernel, the boot loader, the network, and when in doubt;
 `--switch` for a service, a package or a setting. `deploy` refuses to
