@@ -10,7 +10,8 @@
 #                            var.admin_cidrs, firewall.extraRules, the
 #                            stack's publicPorts) and one per machine
 #                            with publicPorts of its own
-#   aws_key_pair.admin       from var.admin_ssh_public_key
+#   aws_key_pair.admin       the repo's infra.adminKeys file (else
+#                            var.admin_ssh_public_key)
 #   entries (floating)       ipv6: a /80 of the zone's subnet, set
 #                            aside (aws_ec2_subnet_cidr_reservation) so
 #                            floating-ip can assign it to the border
@@ -28,7 +29,8 @@
 #
 # Credentials (the stack's .env.schema): TF_VAR_aws_access_key_id and
 # TF_VAR_aws_secret_access_key (the provider's own key: AWS_* belongs to
-# the state backend), TF_VAR_admin_ssh_public_key, TF_VAR_admin_cidrs.
+# the state backend), TF_VAR_admin_cidrs (and TF_VAR_admin_ssh_public_key
+# in a repo without infra.adminKeys).
 {
   config,
   lib,
