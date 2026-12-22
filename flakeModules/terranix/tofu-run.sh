@@ -13,8 +13,14 @@
 #   cli <name> <args>            a provider CLI of the stack's modules
 #   tofu <args>                  any tofu command
 #
-# From the flake: STACK, TEST, HAS_FACTS, TEARDOWN_CHECKS, CLI. From
-# tofu-<stack>: TERRANIX_ROOT, TERRANIX_FACTS, TF_VAR_test_branch.
+# plan also writes what `apply` gates on, next to tfplan (addresses
+# only, no values): tfplan.destroys (resources the plan deletes or
+# replaces) and tfplan.serial (resources that stop for the change, see
+# infra.serial).
+#
+# From the flake: STACK, TEST, HAS_FACTS, TEARDOWN_CHECKS, CLI, SERIAL
+# (a JSON file).
+# From tofu-<stack>: TERRANIX_ROOT, TERRANIX_FACTS, TF_VAR_test_branch.
 branch="${TF_VAR_test_branch:-}"
 
 init() {
@@ -48,9 +54,44 @@ check_branch() {
   fi
 }
 
+# Committed facts with an empty state: the state key moved (a renamed
+# stack, prefix or environment), and this plan would create everything
+# a second time.
+check_state() {
+  # A test stack's facts stay behind in a worktree whose stack another
+  # one brought down.
+  [ "$TEST" != true ] || return 0
+  [ -f "$TERRANIX_FACTS" ] || return 0
+  local held
+  held="$(jq '[.prior_state.values.root_module.resources[]? | select(.mode == "managed" and .address != "terraform_data.test_branch")] | length' <<<"$1")"
+  if [ "$held" = 0 ]; then
+    rm -f tfplan
+    echo "refused: the state of $STACK is empty, but infra/$STACK/facts.json says it was applied. A renamed stack, state prefix or environment points tofu at a new, empty state. If the stack really is gone, remove facts.json first." >&2
+    exit 3
+  fi
+}
+
+# What apply gates on: addresses only, the plan's values stay in memory.
+gates() {
+  jq -r '.resource_changes[]? | select(.change.actions | index("delete")) | .address' <<<"$1" >tfplan.destroys
+  jq -r --slurpfile serial "$SERIAL" '
+    .resource_changes[]? | select(.change.actions == ["update"])
+    | select(.type as $t | .change as $c | ($serial[0][$t] // []) | any(.[]; $c.before[.] != $c.after[.]))
+    | .address' <<<"$1" >tfplan.serial
+  if [ -s tfplan.destroys ]; then
+    echo "destroys or replaces:"
+    while IFS= read -r line; do echo "  $line"; done <tfplan.destroys
+  fi
+  if [ "$(wc -l <tfplan.serial)" -gt 1 ]; then
+    echo "stops for the change (one per apply; plan one with -target=<address>):"
+    while IFS= read -r line; do echo "  $line"; done <tfplan.serial
+  fi
+}
+
 plan() {
   local mode="$1" json
   shift
+  rm -f tfplan.destroys tfplan.serial
   init
   if [ "$mode" = destroy ]; then
     tofu plan -input=false -out=tfplan -destroy "$@"
@@ -58,10 +99,14 @@ plan() {
     tofu plan -input=false -out=tfplan "$@"
   fi
   json="$(tofu show -json tfplan)"
-  [ "$mode" = destroy ] || check_branch "$json"
+  if [ "$mode" != destroy ]; then
+    check_branch "$json"
+    check_state "$json"
+  fi
   echo
   echo "summary ($mode):"
   summary "$json"
+  gates "$json"
 }
 
 facts() {
@@ -69,12 +114,14 @@ facts() {
     echo "stack $STACK has no facts output: nothing to write"
     return 0
   fi
-  tofu output -json facts | jq -S . >"$TERRANIX_FACTS"
+  # Never a half-written file: a failed read keeps the old facts.
+  tofu output -json facts | jq -S . >"$TERRANIX_FACTS.new"
+  mv "$TERRANIX_FACTS.new" "$TERRANIX_FACTS"
 }
 
 apply() {
   tofu apply -input=false tfplan
-  rm -f tfplan
+  rm -f tfplan tfplan.destroys tfplan.serial
   if [ "$1" = destroy ]; then
     rm -f "$TERRANIX_FACTS"
   else

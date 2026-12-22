@@ -13,14 +13,37 @@
 #                         (local.admin_cidrs, _v4 and _v6 as lists)
 #   infra.cli             provider CLIs `cli <stack> <name>` runs with
 #                         the stack's credentials (stack.nix)
-# teardownChecks and cli reach stack.nix through terranix's `_meta`
-# (never rendered to the JSON).
+#   infra.claimed         what of the fleet each enabled provider module
+#                         creates in this stack. A fleet object nobody
+#                         claims (a typo in `provider`, a kind no module
+#                         makes, a module left off) fails the stack: it
+#                         would be created nowhere, or planned away
+#   infra.env             environment variables the stack's providers
+#                         read (HCLOUD_TOKEN, ...): checks.tofu-env-<stack>
+#                         looks for them in the stack's .env.schema
+#   infra.serial          per resource type, the attributes whose change
+#                         stops a machine: `apply` refuses a plan that
+#                         changes them on more than one resource
+# teardownChecks, cli, env and serial reach stack.nix through terranix's
+# `_meta` (never rendered to the JSON).
 {
   config,
   lib,
+  stack,
+  infra,
   ...
 }: let
   inherit (lib) mkOption types;
+  kinds = ["machines" "addressed" "entries" "storageBoxes"];
+  # Without a fleet there is nothing to claim.
+  of =
+    if infra == null
+    then lib.genAttrs kinds (_: {})
+    else infra.ofStack stack;
+  unclaimed = lib.concatMap (kind:
+    map (name: "${kind}.${name} (provider ${of.${kind}.${name}.provider})")
+    (lib.subtractLists config.infra.claimed.${kind} (lib.attrNames of.${kind})))
+  kinds;
 in {
   options.infra = {
     addresses = mkOption {
@@ -68,10 +91,39 @@ in {
       default = {};
       description = "Provider CLIs by name: a shell command prefix, run as `<prefix> \"$@\"` with the stack's credentials (`cli <stack> <name> <args>`).";
     };
+
+    claimed = lib.genAttrs kinds (kind:
+      mkOption {
+        type = types.listOf types.str;
+        default = [];
+        internal = true;
+        description = "The fleet ${kind} of this stack an enabled provider module creates (`addressed`: the machines whose addresses it owns).";
+      });
+
+    env = mkOption {
+      type = types.listOf types.str;
+      default = [];
+      example = ["HCLOUD_TOKEN"];
+      description = "Environment variables the stack's providers read. `checks.tofu-env-<stack>` fails when the stack's .env.schema lacks one.";
+    };
+
+    serial = mkOption {
+      type = types.attrsOf (types.listOf types.str);
+      default = {};
+      example = {hcloud_server = ["server_type"];};
+      description = "Per resource type, the attributes whose change stops the machine (a resize). `apply` refuses a plan that changes them on more than one resource: plan one with `-target`.";
+    };
   };
 
   config = {
-    _meta.infra = {inherit (config.infra) teardownChecks cli imageArchs;};
+    _meta.infra = {inherit (config.infra) teardownChecks cli imageArchs env serial;};
+
+    assertions = [
+      {
+        assertion = unclaimed == [];
+        message = "stack ${stack}: nothing creates ${lib.concatStringsSep ", " unclaimed}. Fix the object's `provider` or `kind` in infra.fleet, or enable its provider module in infra/${stack}/default.nix";
+      }
+    ];
 
     variable = lib.mkIf config.infra.admin.enable {
       admin_ssh_public_key = {

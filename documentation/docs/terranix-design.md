@@ -242,6 +242,16 @@ difference; a person decides.
 No runner creates or removes an elastic node: that is the autoscaler's
 work, inside the frame a stack built.
 
+Every runner goes through the same wrapper, `tofu-<stack>`, and the
+gates live in it, not in a rule an agent has to remember: apply only a
+saved plan of the committed tree, from a branch that holds
+`origin/main`; a plan that destroys or replaces an object needs the
+owner's `--allow-destroy`; a tofu command that changes the stack or its
+state outside plan and apply needs `TERRANIX_OWNER=1`. The provider
+modules refuse a fleet object nobody creates and a label that would
+take a server out of its firewalls. `checks.terranix-gates` runs the
+gates against canned plans.
+
 Status: only the dev machine runner exists.
 
 ## Deploys

@@ -6,6 +6,9 @@
 #   checks.tofu-validate-<stack>  offline `tofu validate`
 #   checks.tofu-test-stack-<stack> a test stack (infra.stacks.<s>.test)
 #                                 has no prevent_destroy
+#   checks.tofu-env-<stack>       the stack's .env.schema (and what it
+#                                 imports) names every variable a run
+#                                 needs: no 1Password read, no value
 #   packages.state-check          proves the state bucket's versioning,
 #                                 the repo's prefix and the lock, with the
 #                                 repo's own key (infra.state.backend = "s3")
@@ -69,6 +72,25 @@
     sorted = lib.toposort (a: b: lib.elem a (dependsOnOf b)) (lib.attrNames cfg.stacks);
   in
     sorted.result or (throw "infra.stacks: dependsOn has a cycle through ${lib.concatStringsSep ", " sorted.cycle}");
+  # The variable names a .env.schema defines, with those of the schemas
+  # it imports (`# @import(../_env/prod/.env.schema)`). Names only.
+  schemaNames = file: let
+    lines = lib.splitString "\n" (builtins.readFile file);
+    name = line: builtins.match "([A-Za-z_][A-Za-z0-9_]*)=.*" line;
+    imported = line: builtins.match "# *@import\\((.*)\\).*" line;
+  in
+    lib.concatMap (line:
+      if name line != null
+      then name line
+      else if imported line != null
+      then schemaNames "${dirOf file}/${lib.head (imported line)}"
+      else [])
+    lines;
+  # A stack's own .env.schema, else the repo's one for every stack.
+  envSchemaDirOf = name:
+    if builtins.pathExists "${root}/${name}/.env.schema"
+    then "infra/${name}"
+    else "infra";
   # Every stack reads the state settings through here.
   state =
     lib.throwIf (cfg.state.backend == "s3" && (cfg.state.bucket == null || cfg.state.region == null || cfg.state.prefix == null))
@@ -296,10 +318,7 @@ in {
             }
             // cfg.extraArgs
             // s.extraArgs;
-          envSchemaDir =
-            if builtins.pathExists "${root}/${name}/.env.schema"
-            then "infra/${name}"
-            else "infra";
+          envSchemaDir = envSchemaDirOf name;
         })
       cfg.stacks;
     in {
@@ -343,6 +362,25 @@ in {
             );
         }
         // lib.mapAttrs' (name: s: lib.nameValuePair "tofu-validate-${name}" s.validate) stacks
+        # A variable the schema lacks fails here, not at the first plan
+        # after a 1Password approval.
+        // lib.mapAttrs' (name: s: let
+          schema = "${self}/${envSchemaDirOf name}/.env.schema";
+          defined =
+            if builtins.pathExists schema
+            then schemaNames schema
+            else [];
+          lacking = lib.subtractLists defined s.requiredEnv;
+        in
+          lib.nameValuePair "tofu-env-${name}" (pkgs.runCommand "tofu-env-${name}" {} (
+            if lacking == []
+            then ''touch "$out"''
+            else ''
+              echo ${lib.escapeShellArg "stack ${name}: ${envSchemaDirOf name}/.env.schema does not define ${lib.concatStringsSep ", " lacking}"} >&2
+              exit 1
+            ''
+          )))
+        stacks
         // lib.mapAttrs' (name: s: lib.nameValuePair "tofu-test-stack-${name}" s.noPreventDestroy)
         (lib.filterAttrs (name: _: cfg.stacks.${name}.test) stacks);
 

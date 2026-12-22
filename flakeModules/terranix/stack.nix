@@ -21,6 +21,11 @@
 #                  `teardown-check`, inside the same approval
 #   cli            the stack's provider CLIs as one dispatcher
 #                  (`--cli <name> <args>`, from infra.cli)
+#   requiredEnv    the environment variables a run needs: TF_VAR_<name>
+#                  per variable without a default, the providers' own
+#                  (infra.env) and the s3 backend's key
+#                  (flakeModules.terranix checks them against the
+#                  stack's .env.schema)
 #   validate       offline `tofu validate` (a check)
 #   noPreventDestroy  check: no resource has lifecycle.prevent_destroy
 #                  (flakeModules.terranix runs it on test stacks)
@@ -130,6 +135,11 @@
     imageArchs = evaluated._meta.infra.imageArchs or [];
   };
 
+  requiredEnv =
+    map (v: "TF_VAR_${v}") (lib.attrNames (lib.filterAttrs (_: v: !(v ? default)) (evaluated.config.variable or {})))
+    ++ (evaluated._meta.infra.env or [])
+    ++ lib.optionals (state.backend == "s3") ["AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY"];
+
   # The provider modules' checks and CLIs (providers/common.nix, via
   # terranix's out-of-band _meta).
   allChecks = (evaluated._meta.infra.teardownChecks or {}) // teardownChecks;
@@ -176,11 +186,14 @@
       HAS_FACTS = lib.boolToString hasFacts;
       TEARDOWN_CHECKS = "${checksScript}";
       CLI = "${cliScript}";
+      # Resource type -> attributes whose change stops a machine (a
+      # file: shellcheck rejects JSON in an exported variable).
+      SERIAL = "${pkgs.writeText "tofu-${name}-serial.json" (builtins.toJSON (evaluated._meta.infra.serial or {}))}";
     };
     text = builtins.readFile ./tofu-run.sh;
   };
 in {
-  inherit configuration tofu settings;
+  inherit configuration tofu settings requiredEnv;
   teardownChecks = checksScript;
   cli = cliScript;
   providers =

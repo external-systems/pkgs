@@ -157,6 +157,55 @@
     unknownGroup = evalStatic "fleet-test" true (lib.recursiveUpdate fleet {machines.fx-m0.firewalls = ["nope"];}) {
       infra.hcloud.enable = true;
     };
+    # What a stack refuses with the module's message: a label that
+    # would take a server out of its firewalls, an object no module
+    # creates (a provider typo, a kind nothing makes, the module left
+    # off), a range that is no /16, a stale `except`.
+    reservedLabel = evalStatic "fleet-test" true (lib.recursiveUpdate fleet {machines.fx-m0.labels.stack = "other";}) {
+      infra.hcloud.enable = true;
+    };
+    providerTypo = evalStatic "prod-static" false (lib.recursiveUpdate fleet {storageBoxes.backup.provider = "hclod";}) {
+      infra.hcloud.enable = true;
+    };
+    routedEntry = evalStatic "prod-static" false (lib.recursiveUpdate fleet {entries.static4.kind = "routed";}) {
+      infra.hcloud.enable = true;
+    };
+    moduleOff = evalStatic "prod-static" false fleet {};
+    smallRange = evalStatic "prod-static" false fleet {
+      infra.hcloud = {
+        enable = true;
+        privateNetwork = {
+          enable = true;
+          range = "172.22.0.0/20";
+        };
+      };
+    };
+    staleExcept = evalStatic "prod-static" false fleet {
+      infra.hcloud = {
+        enable = true;
+        deleteProtection.except = ["gone"];
+      };
+    };
+    # One object named in `except` loses both protections; the rest keep them.
+    exceptStack = tl.mkStack {
+      inherit pkgs;
+      name = "prod-static";
+      module = {
+        infra.hcloud = {
+          enable = true;
+          deleteProtection = {
+            enable = true;
+            except = ["fx-s1" "static4"];
+          };
+        };
+      };
+      state = localState;
+      envSchemaDir = "infra";
+      extraArgs = {
+        inherit fleet;
+        infra = join;
+      };
+    };
     awsKeyless = builtins.tryEval (awsStack {aws.region = "eu-central-1";});
     awsKeyed = builtins.tryEval (awsStack {
       aws = {
@@ -251,6 +300,10 @@
       a=${addressStack.configuration}
       jq -e '.resource.hcloud_primary_ip | keys == ["fx-p0-v4", "fx-p0-v6"]' $a
       jq -e '.resource.hcloud_primary_ip["fx-p0-v6"] | .auto_delete == false and .lifecycle.prevent_destroy == true and .location == "fsn1"' $a
+      # Hetzner's own protection on every address outside a test stack:
+      # prevent_destroy is gone once the object leaves the fleet.
+      jq -e '.resource.hcloud_primary_ip["fx-p0-v6"].delete_protection == true and .resource.hcloud_floating_ip.front.delete_protection == true' $a
+      jq -e '.resource.hcloud_floating_ip.edge | has("delete_protection") | not' $f
       jq -e '.resource.hcloud_floating_ip.front.lifecycle.prevent_destroy == true' $a
       jq -e '.resource | (has("hcloud_server") or has("hcloud_ssh_key") or has("hcloud_firewall")) | not' $a
       jq -e '.variable | has("admin_cidrs") | not' $a
@@ -292,9 +345,27 @@
       ls ${staticStack.validate} >/dev/null
       test ${lib.escapeShellArg join.storageBoxes.backup.facts.subaccounts.k8s.username} = u1-sub1
       test ${lib.escapeShellArg (toString (lib.attrNames (join.ofStack "prod-static").storageBoxes))} = backup
+      # A private address, once a fact, is pinned; before that Hetzner picks.
+      jq -e '.resource.hcloud_server_network["fx-s0"].ip == "172.22.0.2"' $p
+      jq -e '.resource.hcloud_server_network["fx-m0"] | has("ip") | not' $f
       # Protection never reaches a test stack.
       test ${lib.boolToString protectedTest.success} = false
       test ${lib.boolToString unknownGroup.success} = false
+      test ${lib.boolToString reservedLabel.success} = false
+      test ${lib.boolToString providerTypo.success} = false
+      test ${lib.boolToString routedEntry.success} = false
+      test ${lib.boolToString moduleOff.success} = false
+      test ${lib.boolToString smallRange.success} = false
+      test ${lib.boolToString staleExcept.success} = false
+      e=${exceptStack.configuration}
+      jq -e '.resource.hcloud_server["fx-s1"] | (has("delete_protection") or (.lifecycle | has("prevent_destroy"))) | not' $e
+      jq -e '.resource.hcloud_primary_ip["fx-s1-v4"] | (has("delete_protection") or (.lifecycle | has("prevent_destroy"))) | not' $e
+      jq -e '.resource.hcloud_floating_ip.static4 | (has("delete_protection") or (.lifecycle | has("prevent_destroy"))) | not' $e
+      jq -e '.resource.hcloud_server["fx-s0"] | .delete_protection == true and .lifecycle.prevent_destroy == true' $e
+      # What a run needs from the stack's .env.schema, and what a
+      # resize must not do to two servers at once.
+      test ${lib.escapeShellArg (toString staticStack.requiredEnv)} = "TF_VAR_admin_cidrs TF_VAR_admin_ssh_public_key TF_VAR_state_passphrase TF_VAR_storage_box_backup_k8s_password TF_VAR_storage_box_backup_password HCLOUD_TOKEN"
+      test ${lib.escapeShellArg (toString stack.requiredEnv)} = "TF_VAR_state_passphrase AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY"
 
       # AWS: spot instances on the NixOS AMI, its own key, facts
       # without a prefix.
@@ -325,6 +396,17 @@
       test ${lib.boolToString awsKeyed.success} = true
       touch $out
     '';
+
+    # The apply gates, run against a tofu that prints canned plans.
+    checks.terranix-gates =
+      pkgs.runCommand "terranix-gates" {
+        nativeBuildInputs = [pkgs.git pkgs.jq pkgs.gnused];
+        SCRIPTS = ../flakeModules/terranix;
+      } ''
+        export HOME="$TMPDIR"
+        bash ${../flakeModules/terranix/fixture-gates/test.sh}
+        touch $out
+      '';
 
     checks.python-module = pkgs.runCommand "python-module" {} ''
       test "${ws.shipSet.fixture.version}" = 0.1.7

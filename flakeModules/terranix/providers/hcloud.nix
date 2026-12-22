@@ -35,9 +35,12 @@
 #                        one stack: the primary IPs are their own
 #                        objects, so a resize or a new server keeps them
 #   hcloud_floating_ip   per floating entry; floating-ip moves it
-# Outside a test stack the address objects are protected from destroy.
-# deleteProtection.enable protects everything that can be: Hetzner's
-# delete (and rebuild) protection plus prevent_destroy.
+# Outside a test stack the address objects are protected from destroy
+# twice: prevent_destroy (while the object is in the fleet) and
+# Hetzner's delete protection (also once it is taken out of the fleet,
+# when its prevent_destroy is gone with it).
+# deleteProtection.enable protects everything else that can be the same
+# way. deleteProtection.except names the objects about to be removed.
 #
 # Storage boxes (fleet storageBoxes with stack = this stack):
 #   hcloud_storage_box   access settings and snapshot plan from the
@@ -88,11 +91,23 @@
   };
   # Selects this stack's servers (and more labels narrow it further).
   selector = extra: lib.concatStringsSep "," (lib.mapAttrsToList (k: v: "${k}=${v}") (labels // extra));
+  # Named in deleteProtection.except: about to be removed.
+  open = name: lib.elem name cfg.deleteProtection.except;
   # Long-lived addresses outlive any one plan: a destroy must be meant.
-  keep = lib.optionalAttrs (!test) {prevent_destroy = true;};
+  # prevent_destroy goes away with the resource, so it only guards an
+  # object that is still in the fleet; Hetzner's delete protection also
+  # refuses once it was taken out.
+  keep = name: lib.optionalAttrs (!test && !open name) {prevent_destroy = true;};
+  addressProtection = name: lib.optionalAttrs (!test && !open name) {delete_protection = true;};
   protect = cfg.deleteProtection.enable;
-  # Every object that has Hetzner's delete protection.
-  protection = lib.optionalAttrs protect {delete_protection = true;};
+  protected = name: protect && !open name;
+  # Every other object that has Hetzner's delete protection.
+  protection = name: lib.optionalAttrs (protected name) {delete_protection = true;};
+  # Labels the module sets itself: the firewalls select servers by them.
+  reserved = label: lib.elem label ["clan" "stack" "machine"] || lib.hasPrefix "fw-" label;
+  # The address Hetzner gave a server on the private network, kept: a
+  # server made again takes it back.
+  privateOf = name: infra.machines.${name}.facts.privateIpv4 or null;
   # The stack's named firewalls (fleet stacks.<stack>.firewalls).
   groups = fleet.stacks.${stack}.firewalls or {};
   groupLabel = group: "fw-${group}";
@@ -173,12 +188,28 @@ in {
 
     placementGroup.enable = lib.mkEnableOption "one spread placement group for the stack's servers: each runs on another physical host (at most 10 servers)";
 
-    deleteProtection.enable = lib.mkEnableOption ''
-      Hetzner's delete protection (rebuild protection on servers) on every
-      object of the stack that has it, and prevent_destroy on servers and
-      storage boxes too. Removing anything then takes two changes: turn
-      this off and apply, then remove. Never in a test stack
-    '';
+    deleteProtection = {
+      enable = lib.mkEnableOption ''
+        Hetzner's delete protection (rebuild protection on servers) on every
+        object of the stack that has it, and prevent_destroy on servers and
+        storage boxes too. Removing something then takes two changes: name
+        it in `except` and apply, then remove it. Never in a test stack
+      '';
+
+      except = mkOption {
+        type = types.listOf types.str;
+        default = [];
+        example = ["web4"];
+        description = ''
+          Machines, entries and storage boxes of this stack (by fleet
+          name) that are about to be removed: their objects lose both
+          protections, also the address objects every non-test stack
+          protects. Everything else stays protected. A name that is not
+          in the fleet fails the stack, so the list is emptied by the
+          change that removes the object.
+        '';
+      };
+    };
 
     firewall.extraRules = mkOption {
       default = [];
@@ -231,7 +262,23 @@ in {
           assertion = cfg.placementGroup.enable -> lib.length (lib.attrNames servers) <= 10;
           message = "stack ${stack}: a Hetzner spread placement group holds at most 10 servers";
         }
+        {
+          # The servers' subnet is the range's first /24, cut as 8 more bits.
+          assertion = cfg.privateNetwork.enable -> lib.hasSuffix "/16" cfg.privateNetwork.range;
+          message = "stack ${stack}: infra.hcloud.privateNetwork.range must be a /16, got ${cfg.privateNetwork.range}";
+        }
+        {
+          assertion = lib.all (name: servers ? ${name} || addressed ? ${name} || floating ? ${name} || boxes ? ${name}) cfg.deleteProtection.except;
+          message = "stack ${stack}: infra.hcloud.deleteProtection.except names ${toString (lib.filter (name: !(servers ? ${name} || addressed ? ${name} || floating ? ${name} || boxes ? ${name})) cfg.deleteProtection.except)}, which this stack does not hold";
+        }
       ]
+      ++ lib.mapAttrsToList (name: m: {
+        # A machine label that replaces one of these takes the server
+        # out of the firewalls that select it.
+        assertion = !lib.any reserved (lib.attrNames m.labels);
+        message = "machine ${name}: labels ${toString (lib.filter reserved (lib.attrNames m.labels))} are set by infra.hcloud (clan, stack, machine, fw-*); name them differently";
+      })
+      servers
       ++ lib.mapAttrsToList (name: m: {
         assertion = lib.all (g: groups ? ${g}) m.firewalls;
         message = "machine ${name}: firewalls ${toString (lib.filter (g: !(groups ? ${g})) m.firewalls)} not in infra.fleet stacks.${stack}.firewalls";
@@ -326,9 +373,9 @@ in {
             # The address is the point: it stays when its server goes.
             auto_delete = false;
             inherit labels;
-            lifecycle = keep;
+            lifecycle = keep name;
           }
-          // protection;
+          // addressProtection name;
       in
         {"${name}-v6" = address "v6";}
         // lib.optionalAttrs m.ipv4 {"${name}-v4" = address "v4";})
@@ -364,10 +411,10 @@ in {
             // {machine = name;}
             // lib.listToAttrs (map (g: lib.nameValuePair (groupLabel g) "true") m.firewalls)
             // m.labels;
-          lifecycle = {ignore_changes = ["image" "user_data" "ssh_keys"];} // lib.optionalAttrs protect keep;
+          lifecycle = {ignore_changes = ["image" "user_data" "ssh_keys"];} // lib.optionalAttrs (protected name) (keep name);
         }
         // lib.optionalAttrs cfg.placementGroup.enable {placement_group_id = ref "hcloud_placement_group.main" "id";}
-        // lib.optionalAttrs protect {
+        // lib.optionalAttrs (protected name) {
           delete_protection = true;
           # Hetzner wants both protections equal on a server.
           rebuild_protection = true;
@@ -381,7 +428,7 @@ in {
             ip_range = cfg.privateNetwork.range;
             inherit labels;
           }
-          // protection;
+          // lib.optionalAttrs protect {delete_protection = true;};
       };
 
       hcloud_network_subnet = lib.mkIf private {
@@ -395,11 +442,15 @@ in {
 
       # Its own resource, not the server's `network` block: attaching
       # then never replaces a server.
-      hcloud_server_network = lib.mkIf private (lib.mapAttrs (name: _: {
+      hcloud_server_network = lib.mkIf private (lib.mapAttrs (name: _:
+        {
           server_id = ref "hcloud_server.${name}" "id";
           subnet_id = ref "hcloud_network_subnet.nodes" "id";
-        })
-        servers);
+        }
+        # Hetzner picks the address the first time; from then on the
+        # committed fact pins it.
+        // lib.optionalAttrs (privateOf name != null) {ip = privateOf name;})
+      servers);
 
       hcloud_floating_ip = lib.mapAttrs (name: e:
         {
@@ -408,9 +459,9 @@ in {
           home_location = e.location;
           inherit labels;
           # floating-ip moves it at run time; tofu never assigns it.
-          lifecycle = {ignore_changes = ["server_id"];} // keep;
+          lifecycle = {ignore_changes = ["server_id"];} // keep name;
         }
-        // protection)
+        // addressProtection name)
       floating;
 
       hcloud_storage_box = lib.mapAttrs (name: b:
@@ -428,7 +479,7 @@ in {
           # The data is the point: it outlives any plan. SSH keys are
           # never set here (a change would replace the box): they go
           # into the box's .ssh/authorized_keys.
-          lifecycle = keep;
+          lifecycle = keep name;
         }
         // lib.optionalAttrs (b.snapshotPlan != null) {
           snapshot_plan = {
@@ -436,7 +487,7 @@ in {
             max_snapshots = b.snapshotPlan.maxSnapshots;
           };
         }
-        // protection)
+        // protection name)
       boxes;
 
       hcloud_storage_box_subaccount = lib.concatMapAttrs (box: b:
@@ -479,6 +530,16 @@ in {
     infra = {
       admin.enable = servers != {};
       imageArchs = lib.optionals cfg.orgImage archs;
+      env = ["HCLOUD_TOKEN"];
+      claimed = {
+        machines = lib.attrNames servers;
+        addressed = lib.attrNames addressed;
+        entries = lib.attrNames floating;
+        storageBoxes = lib.attrNames boxes;
+      };
+      # A new server type powers the server off for the resize: one
+      # machine per apply, or a cluster loses its quorum.
+      serial = lib.optionalAttrs (!test) {hcloud_server = ["server_type"];};
 
       # The expressions of every address this stack owns: a split
       # machine's from its primary IPs, the others' from their server.
