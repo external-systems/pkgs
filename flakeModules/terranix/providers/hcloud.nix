@@ -14,7 +14,8 @@
 #                        the stack (fleet stacks.<stack>.firewalls; the
 #                        machines that list it) and one per machine
 #                        with publicPorts of its own
-#   hcloud_ssh_key       `admin`, from var.admin_ssh_public_key
+#   hcloud_ssh_key       `admin`, the repo's infra.adminKeys file (else
+#                        var.admin_ssh_public_key)
 #   hcloud_placement_group  `main`, spread (placementGroup.enable)
 # The site's private network (privateNetwork.enable):
 #   hcloud_network       `main`, the range; hcloud_network_subnet
@@ -48,7 +49,8 @@
 #   hcloud_storage_box_subaccount  `<box>-<sub>` per sub-account
 #
 # Credentials (the stack's .env.schema): HCLOUD_TOKEN, for a stack
-# with servers TF_VAR_admin_ssh_public_key, TF_VAR_admin_cidrs
+# with servers TF_VAR_admin_cidrs (and TF_VAR_admin_ssh_public_key in a
+# repo without infra.adminKeys)
 # (comma-separated), and per storage box TF_VAR_storage_box_<box>_password
 # and TF_VAR_storage_box_<box>_<sub>_password (`-` in names becomes `_`).
 {
@@ -316,7 +318,7 @@ in {
       hcloud_ssh_key = lib.mkIf (servers != {}) {
         admin = {
           name = "${fleet.meta.name}-${stack}-admin";
-          public_key = "\${var.admin_ssh_public_key}";
+          public_key = "\${local.admin_ssh_public_key}";
           inherit labels;
         };
       };

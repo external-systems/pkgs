@@ -24,8 +24,8 @@ imports = [
 
 ```nix
 # flake-parts/infra.nix (with infra.fleet, infra.state, infra.stacks)
+infra.adminKeys.prod = ../keys/prod.pub;   # per stack environment; or a list
 infra.clan = {
-  adminKeys.prod = ../keys/prod.pub;   # per stack environment; or a list
   machineModules = [../modules/base.nix];  # optional: the repo's own base
 };
 org.clan.machineChecks = true;
@@ -42,7 +42,9 @@ Every machine sets that same key as root's authorized key, from the
 repo, at every deploy. The key a server gets from the provider at its
 first boot is only how the first deploy gets in.
 
-`adminKeys.<environment>` takes one file or a list: every machine
+`infra.adminKeys.<environment>` (flakeModules.terranix) takes one file
+or a list. The first is also the key the environment's stacks upload
+for new servers, so tofu and the clan cannot disagree. Every machine
 accepts all of them, the deploy addresses name the first. To change
 the admin key without a lockout:
 

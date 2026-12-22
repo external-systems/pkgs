@@ -89,6 +89,9 @@
       {
         fleet = null;
         infra = null;
+        # The admins' SSH public key as text (the flake module reads
+        # infra.adminKeys); null: the stack takes it as a variable.
+        adminSshPublicKey = null;
       }
       // extraArgs
       // {

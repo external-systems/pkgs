@@ -39,7 +39,7 @@
       then "default"
       else env;
   in
-    cfg.adminKeys.${name} or (throw "machine of stack ${m.stack}: no infra.clan.adminKeys.${name} (keys/${name}.pub)");
+    config.infra.adminKeys.${name} or (throw "machine of stack ${m.stack}: no infra.adminKeys.${name} (keys/${name}.pub)");
 
   address = facts:
     if facts.ipv4 != null
@@ -54,21 +54,6 @@ in {
   imports = [./clan.nix];
 
   options.infra.clan = {
-    adminKeys = mkOption {
-      type = types.attrsOf (types.coercedTo types.path lib.singleton (types.nonEmptyListOf types.path));
-      default = {};
-      example = lib.literalExpression "{ prod = [../keys/prod.pub ../keys/prod-old.pub]; }";
-      description = ''
-        Per environment (a stack's `environment`; "default" for stacks
-        without one), the admin SSH public keys: one file, or a list.
-        Every machine accepts all of them for root; the deploy addresses
-        name the first. A list is how a key changes without a lockout:
-        put the new key first and keep the old one until every machine
-        was deployed, then drop it. The private halves live in
-        1Password, served by its SSH agent. Keep the files in keys/
-        (org-pkgs/devenv/clan copies keys/*.pub where ssh accepts them).
-      '';
-    };
     providerModules = mkOption {
       type = types.attrsOf types.deferredModule;
       default = {hcloud = orgInputs.self.nixosModules.hcloud-machine;};

@@ -9,7 +9,10 @@
 #                         own varlock run (stack.nix)
 #   infra.admin.enable    the admins' access variables, declared once
 #                         for every provider module that makes servers:
-#                         var.admin_ssh_public_key and var.admin_cidrs
+#                         local.admin_ssh_public_key (the repo's
+#                         infra.adminKeys file of the stack's
+#                         environment; without one,
+#                         var.admin_ssh_public_key) and var.admin_cidrs
 #                         (local.admin_cidrs, _v4 and _v6 as lists)
 #   infra.cli             provider CLIs `cli <stack> <name>` runs with
 #                         the stack's credentials (stack.nix)
@@ -31,6 +34,7 @@
   lib,
   stack,
   infra,
+  adminSshPublicKey,
   ...
 }: let
   inherit (lib) mkOption types;
@@ -125,19 +129,28 @@ in {
       }
     ];
 
-    variable = lib.mkIf config.infra.admin.enable {
-      admin_ssh_public_key = {
-        type = "string";
-        description = "The admins' SSH public key, the servers' root key (TF_VAR_admin_ssh_public_key).";
-      };
-      admin_cidrs = {
-        type = "string";
-        sensitive = true;
-        description = "Comma-separated CIDRs SSH is open to (TF_VAR_admin_cidrs).";
-      };
-    };
+    variable = lib.mkIf config.infra.admin.enable ({
+        admin_cidrs = {
+          type = "string";
+          sensitive = true;
+          description = "Comma-separated CIDRs SSH is open to (TF_VAR_admin_cidrs).";
+        };
+      }
+      # Only a repo without infra.adminKeys still hands the key in.
+      // lib.optionalAttrs (adminSshPublicKey == null) {
+        admin_ssh_public_key = {
+          type = "string";
+          description = "The admins' SSH public key, the servers' root key (TF_VAR_admin_ssh_public_key).";
+        };
+      });
 
     locals = lib.mkIf config.infra.admin.enable {
+      # One source for the key new servers get and the key the clan's
+      # machines accept: the repo's file. It is public, so a literal.
+      admin_ssh_public_key =
+        if adminSshPublicKey == null
+        then "\${var.admin_ssh_public_key}"
+        else adminSshPublicKey;
       admin_cidrs = "\${[for c in split(\",\", var.admin_cidrs) : trimspace(c)]}";
       admin_cidrs_v4 = "\${[for c in local.admin_cidrs : c if !strcontains(c, \":\")]}";
       admin_cidrs_v6 = "\${[for c in local.admin_cidrs : c if strcontains(c, \":\")]}";
