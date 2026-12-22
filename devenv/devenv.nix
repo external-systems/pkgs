@@ -9,7 +9,11 @@
   ...
 }: let
   # check.sh, then the repo's own gates. Also the pre-push hook's entry.
-  checkScript = builtins.readFile ./check.sh + lib.concatMapStrings (command: "${command}\n") config.org.check.extraCommands;
+  checkScript = quiet "check" "^(check|flake-check): " + builtins.readFile ./check.sh + lib.concatMapStrings (command: "${command}\n") config.org.check.extraCommands;
+  # quiet.sh in front of a script: no terminal on stdout (an agent, a
+  # pipe, a git hook) gets the result and a log file, not the progress.
+  # `keep` is the grep pattern of the lines a passed run still prints.
+  quiet = name: keep: "quiet_name=${name}\nquiet_keep=${lib.escapeShellArg keep}\n" + builtins.readFile ./quiet.sh;
 in {
   options.org.check.extraCommands = lib.mkOption {
     type = with lib.types; listOf str;
@@ -59,7 +63,7 @@ in {
 
     scripts = {
       fmt = {
-        exec = ''nix fmt "$@"'';
+        exec = quiet "fmt" "^formatted " + ''nix fmt "$@"'';
         description = "Format and lint the repo (treefmt, org linters)";
       };
       check = {
