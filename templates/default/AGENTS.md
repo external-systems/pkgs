@@ -2,15 +2,11 @@
 
 CHANGE ME: one paragraph on what this repo is.
 
-## Layout
-- `flake.nix`: consumer-facing inputs (all follow external-systems/pkgs); imports `org-pkgs.flakeModules.default` (treefmt, docs and slides, lock-sync). No dev partition, no `dev/flake.nix`.
-- `flake-parts/`: consumer-facing flake-parts modules, auto-imported (import-tree).
-- `flake-parts/docs.nix`: `docs.*` settings that differ from the org defaults (pkgs' "Docs and slides" page).
-- `devenv.yaml` + `devenv.lock` + `devenv.nix`: the dev shell. The org shell comes from external-systems/pkgs (`org-pkgs/devenv` in devenv.yaml).
-- `vm-tests/`: NixOS VM tests, one `nixosLib.runTest` module per file (flakeModules.vmTests from org-pkgs). Built as `legacyPackages.<system>.vmTests.<name>`, never in `checks`.
-- `documentation/`: MkDocs site (`docs/*.md`) and reveal.js deck (`slides/slides.md`). The MkDocs config and the deck's index.html are generated.
-- `.github/workflows/ci.yml`: the org standard CI, calling the org-ci reusable workflow in external-systems/pkgs. On pushes to `main` only: the Pages deploy and the `<major>.<minor>.<commits>` release tag. Nothing runs on a pull request and nothing there runs `nix flake check`. Change CI only in pkgs, never here. `.github/rulesets/default.json`: the org branch ruleset (required status `local / flake-check`).
-- `.vscode/`: nixd (Nix language server) settings, resolved from this flake's own inputs and `debug` options; nixd and alejandra come from the devenv shell.
+## Where things are
+CHANGE ME: only what a reader cannot see with `ls`: where this repo's own parts are, what is generated, which doc answers which question. One line each.
+- `flake-parts/`: this repo's flake-parts modules, auto-imported (import-tree, no import list). `flake-parts/docs.nix`: `docs.*` settings that differ from the org defaults.
+- `vm-tests/`: NixOS VM tests, one per file.
+- The standard files (`flake.nix`, `devenv.*`, `documentation/`, `.github/`, `.vscode/`) are the same in every org repo: `references/flake-standard.md` in the external-systems skill. CI changes are pkgs PRs, never made here.
 
 ## Tool loop
 - The shell is devenv. If `DEVENV_ROOT` is unset, run commands with `devenv shell -- <cmd>`.

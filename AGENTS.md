@@ -7,17 +7,14 @@ packages, overlays, flake modules, the org devenv shell, the repo
 template and the reusable CI. Public repo: packaging only. No
 inventory, no clan vars, no fleet policy, no secret, no real address.
 
-## Layout
-- `flake.nix`: the org's core inputs. Every other repo follows them through `org-pkgs`.
-- `flake-parts/`: this flake's own modules, auto-imported (import-tree). `flakeModules.nix` exports the modules consumers import; `overlays.nix`, `packages.nix`, `lib*.nix`, `checks*.nix`, `apps.nix`; `org-standard.nix` holds the fixture checks of the org modules (`checks.terranix-module`, `checks.python-module`); `nixos-cloud-image.nix` builds the org NixOS image.
-- `flakeModules/`: what consumers get. `default` brings `treefmt`, `docs`, `vmTests`, `python`, `terranix`, the eval-warning gate and lock sync (`checks.lock-sync`, `apps.sync-locks`); each is also exported alone. `flakeModules/clan.nix` and `flakeModules/infra-clan.nix`: the clan repos' flake side (`clan-cli`, machine checks, an infra clan's inventory from fleet and facts). `flakeModules/terranix/`: fleet and facts schemas, the join, the stack runner (`tofu-stack.sh`), state settings and `providers/` (one org module per provider).
-- `devenv/`: the org dev shell consumers import as `org-pkgs/devenv`, plus `devenv/python`, `devenv/terranix` (also `op-bootstrap`) and `devenv/clan` (`clan`, `deploy`, admin key copies). `devenv.nix` and `devenv.yaml` at the root are this repo's own shell.
-- `pkgs/<name>/`: package definitions. `overlays/`: `default` composes the rest (`kubernetes`, `ifstate`, `tools`, `odoo`); `overlays/patches/` holds patches.
-- `manifests/cilium/`: the committed, rendered Cilium manifest. `images/nixos-cloud/`: the org NixOS cloud image.
-- `templates/default/`: the repo template every org repo starts from, including its `AGENTS.md`.
-- `vm-tests/`: NixOS VM tests, one per file. Built as `legacyPackages.<system>.vmTests.<name>`, never in `checks`.
-- `documentation/docs/`: the docs site. `terranix-design.md` is the design of the terranix standard; `terranix.md` is its reference.
-- `.github/workflows/`: this repo's `ci.yml` and the reusable `org-ci.yml` every repo calls. Both run on `main` only and only publish (docs to Pages, the release tag).
+## Where things are
+- What consumers import: `flakeModules/` (exported by `flake-parts/flakeModules.nix`; `default` bundles `treefmt`, `docs`, `vmTests`, `python`, `terranix`, the eval-warning gate and lock sync) and `devenv/` (the org shell as `org-pkgs/devenv`, plus `devenv/python`, `devenv/terranix`, `devenv/clan`). The root `devenv.nix` and `devenv.yaml` are this repo's own shell, not the consumers'.
+- This flake's own outputs: `flake-parts/` (import-tree, no import list). `org-standard.nix` holds the fixture checks of the org modules (`checks.terranix-module`, `checks.terranix-gates`, `checks.python-module`).
+- Terranix and clans: `flakeModules/terranix/` (fleet and facts schemas, the join, the stack runner `tofu-stack.sh` and `tofu-run.sh`, one module per provider in `providers/`), `flakeModules/infra-clan.nix`, `flakeModules/clan.nix`, `devenv/clan/deploy.sh`. What they do: `documentation/docs/terranix.md` and `clan.md`; why: `terranix-design.md`.
+- Packages: `pkgs/<name>/`. Overlays: `overlays/` (`default` composes the rest; patches in `overlays/patches/`). `manifests/cilium/` is committed, rendered output. The org NixOS image: `images/nixos-cloud/`.
+- `templates/default/`: what every new org repo starts from, including its `AGENTS.md`.
+- `.github/workflows/org-ci.yml`: the reusable workflow every repo calls. It runs on `main` only and only publishes (docs to Pages, the release tag).
+- How each standard works: `documentation/docs/`, one page per standard.
 
 ## Consumers
 - Every org repo locks this flake. A change here reaches a repo only after its `nix flake update org-pkgs` and `sync-locks`.
