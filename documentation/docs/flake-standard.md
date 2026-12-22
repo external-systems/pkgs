@@ -151,6 +151,21 @@ once (`devenv shell -- true`, or any `fmt`). `worktree new` does that for
 you. A branch from before its repo had git hooks has no config at all:
 rebase it onto `main`.
 
+## Quiet output
+
+`check` and `fmt` print their progress only to a terminal. With no
+terminal on stdout (a coding agent, a pipe, a git hook) the output goes
+to `.devenv/state/check.log` or `fmt.log`, and the script prints the
+result alone: one line for a pass (plus the count of evaluation
+warnings), and for a failure the output itself when it is short, or
+else its error lines and its last 80 lines. `ORG_VERBOSE=1 check`
+prints everything anywhere. The rule is one file, `devenv/quiet.sh`.
+
+A command run as `devenv shell -- <cmd>` also prints devenv's own task
+lines; devenv has no switch for them. Inside the repo's devenv shell
+there is no wrapper and no such line, so start a coding agent from
+there.
+
 ## Evaluation warnings
 
 `check` (and with it the `pre-push` hook) runs `nix run .#flake-check`: `nix flake check`, then the
