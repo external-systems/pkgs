@@ -144,11 +144,17 @@ jobs:
           # Copy out of the read-only Nix store for the Pages upload.
           cp -rL result _site
           chmod -R u+w _site
+      # The artifact is named per attempt: a re-run of this job uploads
+      # again, and deploy-pages refuses a run that holds two artifacts of
+      # one name ("Multiple artifacts named github-pages").
       - uses: actions/upload-pages-artifact@v5
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: _site
       - id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
 
   # Tag <major>.<minor>.<git rev-list --count HEAD>: the patch number
   # only grows, because the ruleset forbids force-pushes to main.
