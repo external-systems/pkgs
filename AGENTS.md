@@ -21,7 +21,7 @@ inventory, no clan vars, no fleet policy, no secret, no real address.
 
 ## Consumers
 - Every org repo locks this flake. A change here reaches a repo only after its `nix flake update org-pkgs` and `sync-locks`.
-- A change to nixpkgs, a flake module, the shell (its hooks, `check`, `push`) or `org-ci.yml` can break every repo. Before merging one, check it against a consumer: `nix flake check --override-input org-pkgs path:<this worktree>` in that repo (one command, never committed).
+- A change to nixpkgs, a flake module, the shell (its hooks, `check`, `push`) or `org-ci.yml` can break every repo. Before merging one, run `check-consumers` (all local clones; `check-consumers <repo>...` for some, `--eval-only` to skip builds): each repo's check runs with this tree as its `org-pkgs`, and each stack's generated config is compared with the repo's lock. Put its output in the PR. Nothing is written to a consumer.
 - Merge order: pkgs first, then each consumer bumps its input in its own PR.
 
 ## Tool loop
