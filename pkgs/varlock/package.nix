@@ -1,9 +1,9 @@
 # varlock: loads .env.schema values (1Password references) into one
 # command's environment, redacted from its output. The org's terranix
 # stacks run every tofu call through it. The npm release is prebuilt and
-# has no dependencies, so the tarball runs as is under Node. Plugins named
-# in a schema (@plugin(...)) are fetched at run time into the user's
-# varlock dir, pinned by the schema.
+# has no dependencies, so the tarball runs as is under Node. A plugin a
+# schema names by package (@plugin(@varlock/...)) is fetched from npm at
+# run time; org schemas name a path into ../varlock-plugins instead.
 {
   lib,
   stdenvNoCC,

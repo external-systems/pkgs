@@ -26,7 +26,8 @@
 #     --allow-parallel: plan one with -target
 #
 # From the flake: STACK, CONFIG (the config.tf.json store path), TEST,
-# HAS_FACTS, ENV_SCHEMA_DIR, RUNNER, VARLOCK, CLI_NAMES. From the caller:
+# HAS_FACTS, ENV_SCHEMA_DIR, RUNNER, VARLOCK, VARLOCK_PLUGINS, CLI_NAMES.
+# From the caller:
 # TERRANIX_PLAN_MAX_AGE (seconds, default 1800), TERRANIX_OWNER (1: the
 # owner runs a tofu command that changes the stack or its state).
 
@@ -37,6 +38,10 @@ meta="$workdir/tfplan.meta"
 max_age="${TERRANIX_PLAN_MAX_AGE:-1800}"
 mkdir -p "$workdir"
 ln -sfn "$CONFIG" "$workdir/config.tf.json"
+# varlock's plugins from the store, never from npm: the stack's
+# .env.schema names this path (pkgs/varlock-plugins).
+mkdir -p "$root/.devenv/state"
+ln -sfn "$VARLOCK_PLUGINS" "$root/.devenv/state/varlock-plugins"
 
 # NixOS: the 1Password app only talks to the setgid op wrapper.
 if [ -x /run/wrappers/bin/op ]; then

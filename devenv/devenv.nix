@@ -41,6 +41,15 @@ in {
     # real style; "dark" matches every org terminal.
     env.GLAMOUR_STYLE = "dark";
 
+    # varlock's plugins from the store, never from npm: a repo's
+    # .env.schema names them under .devenv/state/varlock-plugins
+    # (pkgs/varlock-plugins). The tofu-<stack> wrappers make the same
+    # link, for a run outside this shell.
+    enterShell = ''
+      mkdir -p "$DEVENV_STATE"
+      ln -sfn ${pkgs.callPackage ../pkgs/varlock-plugins/package.nix {}} "$DEVENV_STATE/varlock-plugins"
+    '';
+
     packages = with pkgs; [
       alejandra
       gh
@@ -95,7 +104,11 @@ in {
       gh-prefetch = {
         exec = ''
           if [ -x /run/wrappers/bin/op ]; then export PATH="/run/wrappers/bin:$PATH"; fi
-          export GH_PREFETCH_SCHEMA=${./gh-prefetch.env.schema}
+          export GH_PREFETCH_SCHEMA=${
+            # The schema is in the store, so it names the pinned plugin
+            # by its store path.
+            pkgs.writeText "gh-prefetch.env.schema" (builtins.replaceStrings ["@VARLOCK_PLUGINS@"] ["${pkgs.callPackage ../pkgs/varlock-plugins/package.nix {}}"] (builtins.readFile ./gh-prefetch.env.schema))
+          }
           export PATH="${pkgs.lib.makeBinPath [(pkgs.callPackage ../pkgs/varlock/package.nix {}) pkgs.curl pkgs.jq]}:$PATH"
           ${builtins.readFile ./gh-prefetch.sh}
         '';
