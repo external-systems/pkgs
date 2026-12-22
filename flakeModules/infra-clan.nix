@@ -30,8 +30,9 @@
   cfg = config.infra.clan;
   inherit (config.infra) join stacks;
 
-  # The admin key of a machine's stack environment (null: "default").
-  keyOf = m: let
+  # The admin keys of a machine's stack environment (null: "default"):
+  # the first is the one the deploy address names, all of them get in.
+  keysOf = m: let
     env = stacks.${m.stack}.environment or null;
     name =
       if env == null
@@ -54,15 +55,18 @@ in {
 
   options.infra.clan = {
     adminKeys = mkOption {
-      type = types.attrsOf types.path;
+      type = types.attrsOf (types.coercedTo types.path lib.singleton (types.nonEmptyListOf types.path));
       default = {};
-      example = lib.literalExpression "{ prod = ../keys/prod.pub; }";
+      example = lib.literalExpression "{ prod = [../keys/prod.pub ../keys/prod-old.pub]; }";
       description = ''
         Per environment (a stack's `environment`; "default" for stacks
-        without one), the admin SSH public key the deploy addresses name.
-        Its private half lives in 1Password, served by its SSH agent. Keep
-        them in keys/ (org-pkgs/devenv/clan copies keys/*.pub where ssh
-        accepts them).
+        without one), the admin SSH public keys: one file, or a list.
+        Every machine accepts all of them for root; the deploy addresses
+        name the first. A list is how a key changes without a lockout:
+        put the new key first and keep the old one until every machine
+        was deployed, then drop it. The private halves live in
+        1Password, served by its SSH agent. Keep the files in keys/
+        (org-pkgs/devenv/clan copies keys/*.pub where ssh accepts them).
       '';
     };
     providerModules = mkOption {
@@ -103,7 +107,7 @@ in {
         {inherit (m.intent) tags;}
         # Until the first apply there is no address to deploy to.
         // lib.optionalAttrs (m.facts != null) {
-          deploy.targetHost = "root@${address m.facts}?IdentityFile=~/.cache/org-clan-keys/${builtins.hashFile "sha256" (keyOf m.intent)}.pub&IdentitiesOnly=yes&StrictHostKeyChecking=accept-new";
+          deploy.targetHost = "root@${address m.facts}?IdentityFile=~/.cache/org-clan-keys/${builtins.hashFile "sha256" (lib.head (keysOf m.intent))}.pub&IdentitiesOnly=yes&StrictHostKeyChecking=accept-new";
         })
       join.machines;
 
@@ -118,7 +122,7 @@ in {
           # the provider's metadata is first-boot state only: without
           # this, a new keys/<environment>.pub would change the deploy
           # address and no machine would accept it.
-          users.users.root.openssh.authorizedKeys.keyFiles = [(keyOf m.intent)];
+          users.users.root.openssh.authorizedKeys.keyFiles = keysOf m.intent;
         })
         join.machines;
     };

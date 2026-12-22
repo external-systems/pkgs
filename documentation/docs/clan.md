@@ -25,7 +25,7 @@ imports = [
 ```nix
 # flake-parts/infra.nix (with infra.fleet, infra.state, infra.stacks)
 infra.clan = {
-  adminKeys.prod = ../keys/prod.pub;   # per stack environment
+  adminKeys.prod = ../keys/prod.pub;   # per stack environment; or a list
   machineModules = [../modules/base.nix];  # optional: the repo's own base
 };
 org.clan.machineChecks = true;
@@ -40,9 +40,17 @@ written by hand.
 
 Every machine sets that same key as root's authorized key, from the
 repo, at every deploy. The key a server gets from the provider at its
-first boot is only how the first deploy gets in: to change the admin
-key, put the new `keys/<environment>.pub` in a PR, deploy with the old
-key still in the agent, then switch the agent.
+first boot is only how the first deploy gets in.
+
+`adminKeys.<environment>` takes one file or a list: every machine
+accepts all of them, the deploy addresses name the first. To change
+the admin key without a lockout:
+
+1. Add the new key file and list it second
+   (`[../keys/prod.pub ../keys/prod-new.pub]`). Deploy every machine:
+   the old key still gets in, the new one now does too.
+2. Put the new key in the 1Password agent, list it first and drop the
+   old one. Deploy every machine again.
 
 With a `clanServices` input, `checks.clan-core-pin` fails when the
 flake locks another clan-core than the one clanServices' own
