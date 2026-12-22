@@ -26,20 +26,59 @@ if [ $# -eq 0 ]; then
 fi
 cd "$DEVENV_ROOT"
 
+# jq: the peers of machine $m on every exported clan network, highest
+# priority first, one "user@host<TAB>port" per line. Export keys are
+# service:instance:role:machine; a network is an instance-scope export
+# with `networking`, its peers the machine-scope exports of the same
+# service and instance with `peer`. Hosts that are var references are
+# skipped: only the clan CLI can read those.
+# shellcheck disable=SC2016
+peers_of='
+  to_entries as $all
+  | [ $all[] | select(.value.networking != null) | (.key | split(":")) as $k
+      | select($k[1] != "") | {service: $k[0], instance: $k[1], priority: (.value.networking.priority // 1000)} ]
+  | sort_by(-.priority) | .[] as $net
+  | $all[] | (.key | split(":")) as $k
+  | select(.value.peer != null and $k[0] == $net.service and $k[1] == $net.instance and $k[3] == $m)
+  | .value.peer as $peer | $peer.hosts[] | select(.plain != null and .plain != "")
+  | "\($peer.user // "root")@\(.plain)\t\($peer.port // 22)"
+'
+
 for m in "$@"; do
   echo "== $m: build"
   built="$(nix build --no-link --print-out-paths ".#nixosConfigurations.$m.config.system.build.toplevel")"
 
+  # The address, in the clan CLI's own order (clan-core
+  # clan_lib/network): the inventory's deploy.targetHost, then the clan
+  # networks a service exports (highest priority first, the first peer
+  # that answers on SSH: the tailnet before `internet`), then the
+  # machine's clan.core.networking.targetHost.
+  port=22
   address="$(nix eval --raw ".#clan.inventory.machines.$m.deploy.targetHost" 2>/dev/null || true)"
+  if [ -z "$address" ]; then
+    peers="$(nix eval --json ".#clan.exports" 2>/dev/null | jq -r --arg m "$m" "$peers_of" || true)"
+    while IFS=$'\t' read -r peer peer_port; do
+      [ -n "$peer" ] || continue
+      if ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o Port="$peer_port" "$peer" true 2>/dev/null; then
+        address="$peer"
+        port="$peer_port"
+        echo "== $m: reached over a clan network"
+        break
+      fi
+    done <<<"$peers"
+  fi
   if [ -z "$address" ]; then
     address="$(nix eval --raw ".#nixosConfigurations.$m.config.clan.core.networking.targetHost" 2>/dev/null || true)"
   fi
   if [ -z "$address" ]; then
-    echo "deploy: $m has no deploy address (inventory deploy.targetHost or clan.core.networking.targetHost)" >&2
+    echo "deploy: $m has no deploy address (inventory deploy.targetHost, a clan network peer that answers, or clan.core.networking.targetHost)" >&2
     exit 1
   fi
   target="${address%%\?*}"
   sshopts=(-o ConnectTimeout=10)
+  if [ "$port" != 22 ]; then
+    sshopts+=(-o "Port=$port")
+  fi
   if [ "$target" != "$address" ]; then
     IFS='&' read -ra pairs <<<"${address#*\?}"
     for pair in "${pairs[@]}"; do
