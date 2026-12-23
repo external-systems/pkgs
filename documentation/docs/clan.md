@@ -77,8 +77,8 @@ flake locks another clan-core than the one clanServices' own
 ## deploy
 
 ```sh
-deploy boot <machine>...     # build, vars upload, nixos-rebuild boot, reboot, check
-deploy switch <machine>...   # build, clan machines update (no reboot), check
+deploy boot <machine>...     # ping, build, vars upload, nixos-rebuild boot, reboot, check
+deploy switch <machine>...   # ping, build, clan machines update (no reboot), check
 ```
 
 The mode is always named: there is no default, so no reboot and no live
@@ -89,17 +89,22 @@ seconds, the names are then kept in `.devenv/state/deploy-machines`).
 
 Per machine, one at a time, in the order given:
 
-1. Build its system here (attic as cache). A failure stops before
+1. Is it online: `clan network ping <machine>`. When no clan network
+   answers (or the machine is on none), SSH to its own deploy address
+   (below). No answer there either stops the deploy before anything is
+   built or changed for this machine. An offline machine takes about
+   half a minute to be sure.
+2. Build its system here (attic as cache). A failure stops before
    this machine changes. Machines are built one by one, not all first:
    the machines before it in the list already run the new system.
    `check` builds every machine (`org.clan.machineChecks`), so a build
    that fails for all shows before any deploy.
-2. `boot`: `clan vars upload`, `nixos-rebuild boot` built here, reboot,
+3. `boot`: `clan vars upload`, `nixos-rebuild boot` built here, reboot,
    wait for a new boot id. A machine that already booted this system is
    not rebooted again, so a deploy that stopped halfway can be run again
    with the same list. `switch`: `clan machines update
    --build-host localhost` (vars upload and switch).
-3. Check `/run/current-system` is the system just built; otherwise stop
+4. Check `/run/current-system` is the system just built; otherwise stop
    before the next machine.
 
 The address is found in the clan CLI's own order:
@@ -113,6 +118,11 @@ The address is found in the clan CLI's own order:
    `internet` (2000).
 3. `clan.core.networking.targetHost` of the machine: the fallback on the
    underlay.
+
+To check a machine by hand: `clan network ping <machine>`. Read its
+words, not its exit code: it exits 0 for "not reachable" too.
+`tailscale status` lists the whole tailnet at once, and
+`clan ssh <machine>` proves the login.
 
 Use `boot` for the first deploy of a machine that booted the org
 image, the kernel, the boot loader, the network, and when in doubt;

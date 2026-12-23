@@ -3,14 +3,17 @@
 # one machine at a time, in the order given. The mode is always named:
 # no default, so no reboot and no live switch happens by accident.
 # Per machine:
-#   1. build its system here (attic as cache); a failure stops before
+#   1. is it online: `clan network ping`, else SSH to its own deploy
+#      address; a machine that answers neither stops the deploy before
+#      anything is built or changed
+#   2. build its system here (attic as cache); a failure stops before
 #      this machine changes. Machines are built one by one, not all
 #      first: the machines before it already run the new system
-#   2. boot: clan vars upload, nixos-rebuild boot (built here), reboot,
+#   3. boot: clan vars upload, nixos-rebuild boot (built here), reboot,
 #      wait for a new boot; a machine that already booted this system
 #      is not rebooted again. switch: clan machines update
 #      --build-host localhost (vars upload and switch, no reboot)
-#   3. check it runs the system just built, or stop before the next
+#   4. check it runs the system just built, or stop before the next
 # Never `clan machines install` (it formats the disk). The machine's
 # address and SSH options come from its clan deploy address, where the
 # clan CLI reads it (the inventory's deploy.targetHost, else the
@@ -55,9 +58,20 @@ peers_of='
   | "\($peer.user // "root")@\(.plain)\t\($peer.port // 22)"
 '
 
+# Whether machine $1 answers on a clan network. `clan network ping` exits
+# 0 for a machine that is not reachable too, so its words decide. The CLI
+# itself, not the `clan` script: a ping needs no key from 1Password.
+network_ping() {
+  local said
+  said="$("$DEVENV_STATE/clan-cli/bin/clan" network ping "$1" 2>&1 || true)"
+  echo "$said"
+  grep -qF "$1 (" <<<"$said" && grep -qF "): reachable" <<<"$said"
+}
+
 for m in "$@"; do
-  echo "== $m: build"
-  built="$(nix build --no-link --print-out-paths ".#nixosConfigurations.$m.config.system.build.toplevel")"
+  echo "== $m: is it online"
+  pinged=false
+  if network_ping "$m"; then pinged=true; fi
 
   # The address, in the clan CLI's own order (clan-core
   # clan_lib/network): the inventory's deploy.targetHost, then the clan
@@ -67,7 +81,7 @@ for m in "$@"; do
   port=22
   network=false
   address="$(nix eval --raw ".#clan.inventory.machines.$m.deploy.targetHost" 2>/dev/null || true)"
-  if [ -z "$address" ]; then
+  if [ -z "$address" ] && $pinged; then
     peers="$(nix eval --json ".#clan.exports" 2>/dev/null | jq -r --arg m "$m" "$peers_of" || true)"
     while IFS=$'\t' read -r peer peer_port; do
       [ -n "$peer" ] || continue
@@ -110,6 +124,15 @@ for m in "$@"; do
   # The remote command is meant to be built here: fixed words only.
   # shellcheck disable=SC2029
   remote() { ssh "${sshopts[@]}" "$ssh_target" "$@"; }
+
+  # A network peer answered on SSH above; any other address is tried now.
+  if ! $network && ! remote true; then
+    echo "deploy: $m is offline: no answer on a clan network or on SSH at its deploy address; nothing was built or changed on it" >&2
+    exit 1
+  fi
+
+  echo "== $m: build"
+  built="$(nix build --no-link --print-out-paths ".#nixosConfigurations.$m.config.system.build.toplevel")"
 
   if [ "$mode" = switch ]; then
     echo "== $m: clan machines update (switch)"
