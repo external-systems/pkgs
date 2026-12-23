@@ -79,7 +79,10 @@ inputs.org-pkgs.url = "github:external-systems/pkgs/<immutable-rev>";
   release, `lib.cilium.staticPolicyPath` is the node directory the agents
   load policy files from, `lib.cilium.ipMasqConfigMap` names the ConfigMap
   with the non-masquerade ranges, and `lib.cilium.release "<version>"` gives one release's
-  `manifest`, `imagePackageNames` and `airgapPackageName`, and
+  `manifest`, `imagePackageNames` and `airgapPackageName`. All of these
+  mean the default profile, `fabric`; `lib.cilium.profiles.<name>`
+  (`fabric`, `native`) gives a profile's `values`, `manifest` and
+  `release "<version>"` (see "Cilium profiles" below). And
   `lib.coredns.imageRef` is the digest-pinned CoreDNS reference.
 
 ## Version matrix (SPEC D34)
@@ -118,6 +121,25 @@ module merging in clanServices), never re-run helm values here.
 |---|---|
 | `manifests/cilium/1.20.4.yaml`, `1.20.5.yaml` (default) | Cilium 1.20.4 and 1.20.5, one per shipped release, canonical profile (`pkgs/cilium/values.nix`, the single source of every static value): KPR, native routing, multi-pool IPAM, LB-IPAM only (no Node IPAM), the BGP v2 control plane, auto-direct-node-routes off, Cilium's datapath rules on (`install-iptables-rules`: iptables-nft, needed by KPR, BPF masquerade and the L7 proxy), source ranges on every Service front (`bpf.lbSourceRangeAllTypes`), netkit datapath (kernel >= 6.7), BPF host routing, BPF masquerade (BPF TPROXY off: it does not work with netkit, the L7 proxy uses iptables TPROXY), socket LB, bandwidth manager with BBR (kernel >= 5.18), the BPF ip-masq-agent (ConfigMap `kube-system/ip-masq-agent`, rendered by the consumer), ClusterIPs answer routed outside senders (`bpf.lbExternalClusterIP`), policy files from the node directory `/var/lib/clan-cnp` (`static-cnp-path`; read-only host path of type `Directory`, so an agent does not start on a node without it), Maglev, the CT clock from jiffies (`bpfClockProbe`), per-CPU CT and NAT pools with maps sized from 1 % of memory (`bpf.distributedLRU`, `bpf.mapDynamicSizeRatio`), no XDP acceleration (`loadBalancer.acceleration` disabled), pmtu, dual-stack, the agent and Envoy roll one node at a time, CPU and memory requests for the agent (100m, 512Mi), the operator, the ClusterMesh apiserver, Relay and the UI, Envoy with requests, a memory limit and a 15 s drain, the DNS proxy on port 10094, clustermesh-apiserver without chart-generated certs, Hubble with Relay and UI always on (TLS from the consumer's Secrets `hubble-server-certs`, `hubble-relay-client-certs`, `hubble-relay-server-certs` and `hubble-ui-client-certs`, no chart-generated certs; Relay serves mutual TLS on 443, so a client needs a certificate of the Hubble CA; metrics on 9965 with workload labels only; flows redact URL queries, user info, `Authorization` and `Cookie`), Prometheus metrics on for the agent, the operator and Envoy (ports 9962 to 9964, no ServiceMonitor), Gateway/Ingress, CiliumEnvoyConfig and L7 Service load balancing off (D1) |
 
+| `manifests/cilium-native/1.20.4.yaml`, `1.20.5.yaml` (default) | The same releases in the `native` profile (`pkgs/cilium/profiles.nix`: the canonical profile plus a few values), for a native site: Kubernetes IPAM (`ipam: kubernetes`, a node's pod blocks are its `spec.podCIDRs`, both families required), Cilium's host firewall on (no policy shipped), agent-wide policy audit mode stated off. Everything else is the canonical profile, line for line |
+
+### Cilium profiles
+
+Two profiles, each rendered for every release: `fabric` (the canonical
+profile above, the default: every name without a profile means it) and
+`native`. `native` is for a cluster whose nodes reach each other without
+a tunnel and without the routed fabric: pod blocks come from the Node
+objects and are routed by direct node routes on one L2 or by the
+provider. The consumer sets per site what the profile leaves open:
+`auto-direct-node-routes` and `enable-ipv6-masquerade` beside the usual
+per-cluster keys, who writes `spec.podCIDRs`, and the host policies.
+`documentation/docs/cilium.md` has the accessors, the table of what
+differs and why, the per-cluster keys, and what Cilium offers to audit
+host policies. `checks.cilium-native-profile-<version>` pins the native
+promises on the rendered ConfigMap and the exact difference to `fabric`;
+`checks.cilium-native-airgap-completeness-<version>` proves the images
+are the release's.
+
 Several Cilium releases ship side by side so a consumer can stage an
 upgrade, and test it, inside one evaluation (`pkgs/cilium/versions.nix`:
 `releases` keyed by chart version, `default` the newest; the flat
@@ -125,6 +147,8 @@ upgrade, and test it, inside one evaluation (`pkgs/cilium/versions.nix`:
 Every release has its own outputs, suffixed with the version
 (`manifest-cilium-1_20_5`, `image-cilium-agent-1_20_5`,
 `cilium-airgap-images-1_20_5`); the unsuffixed names are the default.
+The `native` profile's manifests are `manifest-cilium-native-1_20_5` and
+`manifest-cilium-native`; the images are shared.
 The committed manifests are regenerated with `nix run .#update-manifests`,
 and `checks.manifest-cilium-freshness-<version>` fails when one differs
 from a fresh render.
@@ -172,7 +196,8 @@ in `releases` of `pkgs/cilium/versions.nix`, `git add -A`, then build
 `quay.io/cilium/...` reference of the render into `images` (never by hand:
 the envoy tag changes per release). Set each `sha256` to a fake hash and
 build `.#packages.{x86_64,aarch64}-linux.image-cilium-<name>-<version>`
-to read the real ones. Then `nix run .#update-manifests`. Point `default`
+to read the real ones. Then `nix run .#update-manifests`: it renders the
+release in every profile (`manifests/cilium/` and `manifests/cilium-native/`). Point `default`
 at the newest release; drop a release once no consumer stages from it. k3s bumps ride
 `nix flake update nixpkgs` — verify the minors' patches still match upstream
 latest afterwards, then run `sync-locks` in the same commit so
