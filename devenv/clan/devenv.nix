@@ -7,8 +7,8 @@
 #                          .env.schema loaded by `varlock run`: the sops
 #                          admin key reaches clan only, one 1Password
 #                          approval per call
-#   deploy boot|switch <m> build a machine, then change it: boot and
-#                          reboot, or clan machines update (switch);
+#   deploy boot|switch <m> ping a machine, build it, then change it: boot
+#                          and reboot, or clan machines update (switch);
 #                          check it runs the new system (deploy.sh).
 #                          Tab completes the mode, then the machines
 #
@@ -55,7 +55,7 @@ in {
         '';
       };
       deploy = {
-        description = "deploy boot|switch <machine>...: per machine: build it, then boot and reboot (boot) or clan machines update (switch), and check it runs the new system";
+        description = "deploy boot|switch <machine>...: per machine: check it is online (clan network ping), build it, then boot and reboot (boot) or clan machines update (switch), and check it runs the new system";
         exec = builtins.readFile ./deploy.sh;
       };
     };
