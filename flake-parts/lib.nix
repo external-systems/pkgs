@@ -35,6 +35,9 @@
   # component lists; `defaultMinor` is the newest of them.
   componentSupport = {
     cilium = (import ../pkgs/cilium/versions.nix).k8sMinors;
+    hcloud-ccm = (import ../pkgs/hcloud-ccm/versions.nix).k8sMinors;
+    hcloud-csi = (import ../pkgs/hcloud-csi/versions.nix).k8sMinors;
+    topolvm = (import ../pkgs/topolvm/versions.nix).k8sMinors;
   };
   supportedMinors =
     builtins.filter

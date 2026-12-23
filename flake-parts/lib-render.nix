@@ -31,13 +31,19 @@
       values ? {},
       kubeVersion ? null,
       includeCrds ? false,
+      # Rewrite the render in block style (yq --prettyPrint): no flow
+      # collections such as `verbs: ["get", "list"]`, which a chart may
+      # copy from upstream RBAC files and a consumer's small YAML reader
+      # (clanServices reads the committed file in pure Nix) does not take.
+      # The build fails unless the result means the same as helm's output.
+      blockStyle ? false,
     }: let
       # helm's YAML parser rejects the %YAML directive writers.writeYAML
       # emits; JSON is valid YAML input to helm.
       valuesFile = pkgs.writeText "${name}-values.json" (builtins.toJSON values);
     in
       pkgs.runCommand "manifest-${name}" {
-        nativeBuildInputs = [pkgs.kubernetes-helm];
+        nativeBuildInputs = [pkgs.kubernetes-helm] ++ lib.optional blockStyle pkgs.yq-go;
       } ''
         helm template ${releaseName} ${chart} \
           --namespace ${namespace} \
@@ -49,13 +55,22 @@
         } \
           ${lib.optionalString (kubeVersion != null) "--kube-version ${kubeVersion}"} \
           > $out
+        ${lib.optionalString blockStyle ''
+          mv $out helm.yaml
+          yq eval --prettyPrint '.' helm.yaml > $out
+          if ! diff <(yq eval -o=json -I0 '.' helm.yaml) <(yq eval -o=json -I0 '.' $out); then
+            echo "the block-style manifest of ${name} differs in meaning from helm's render" >&2
+            exit 1
+          fi
+        ''}
         sed -i 's/[[:space:]]*$//' $out
       '';
 
     # Extract a chart's crds/ directory as one multi-doc YAML artifact.
-    # Component-agnostic helper; unused by the surviving cilium component
-    # (the Cilium chart ships no crds/ dir — the operator manages CRDs at
-    # runtime, D40).
+    # Component-agnostic helper; no shipped component uses it: the Cilium
+    # operator manages its CRDs at runtime (D40), TopoLVM's chart keeps
+    # its CRD under templates/ (so it is in the rendered manifest), and
+    # the two Hetzner charts have none.
     chartCrds = pkgs: {
       name,
       chart,

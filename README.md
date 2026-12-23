@@ -17,7 +17,10 @@ rendering, D34 version policy, D40 Cilium lifecycle, D41 Node IPAM, §8 phase
 2). Scope after the round-13 narrowing: **only** the distro runtimes (last 3
 Kubernetes minors per distro), the IfState package overlay, the Cilium chart +
 committed inflated manifest + airgap image set, the CoreDNS image (D46 uniform
-clan-rendered CoreDNS), and the go-httpbin test fixture. Everything day-2
+clan-rendered CoreDNS), and the go-httpbin test fixture. Since 2026-12-23
+(owner) also three optional cluster parts in the same shape, TopoLVM with
+lvmd on the host (and the `lvmd` package), hcloud-cloud-controller-manager
+and hcloud-csi-driver: see "Storage and Hetzner Cloud components" below. Everything day-2
 (Envoy Gateway, cert-manager, Flux, external-dns, Multus, Sealed Secrets) is
 GitOps-owned (SPEC §3.3) and no longer carried here.
 
@@ -81,6 +84,11 @@ inputs.org-pkgs.url = "github:external-systems/pkgs/<immutable-rev>";
   with the non-masquerade ranges, and `lib.cilium.release "<version>"` gives one release's
   `manifest`, `imagePackageNames` and `airgapPackageName`, and
   `lib.coredns.imageRef` is the digest-pinned CoreDNS reference.
+  `lib.topolvm`, `lib.hcloud-ccm` and `lib.hcloud-csi` have the same
+  shape (`default`, `versions`, `namespace`, `manifest`,
+  `imagePackageNames`, `airgapPackageName`, `release "<version>"`); the
+  two Hetzner ones add `render { ... }`, `placeholders` and
+  `renderDefaults` for their per-cluster facts.
 
 ## Version matrix (SPEC D34)
 
@@ -102,8 +110,9 @@ Kubernetes minors each pinned component supports (from its upstream
 matrix), `lib.versions.supportedMinors` the packaged minors every component
 lists, and `lib.versions.defaultMinor` the newest of them. pkgs packages
 every distro minor; the consumer refuses an unlisted one (clanServices
-does, at eval). Today Cilium 1.20 lists 1.33 to 1.36, so 1.37 is packaged
-but not supported, and the default minor is 1.36.
+does, at eval). Today Cilium 1.20 lists 1.33 to 1.36 and TopoLVM 0.43 lists
+1.34 to 1.36 (the two Hetzner components list 1.34 to 1.37), so 1.37 is
+packaged but not supported, and the default minor is 1.36.
 
 ## Committed manifests (SPEC D26 layer 1)
 
@@ -132,6 +141,29 @@ The chart generates no certificates: clustermesh-apiserver TLS auto
 generation is off and Hubble is off, so the manifest holds no Secrets and no
 private keys and every render is identical. The consumer supplies the four
 `clustermesh-apiserver-*-cert` Secrets (clanServices: from clan vars).
+
+## Storage and Hetzner Cloud components
+
+Three optional cluster parts, each built like Cilium: a pinned chart, a
+profile, a committed manifest, digest-pinned airgap images for amd64 and
+arm64, and the freshness and airgap-completeness checks. The consumer
+decides per cluster whether to apply them. Profiles, placeholders, what
+the consumer supplies and how to bump each:
+[documentation/docs/kubernetes-artifacts.md](documentation/docs/kubernetes-artifacts.md).
+
+| Component | Artifacts |
+|---|---|
+| TopoLVM chart 17.4.0 (app 0.43.0) | `manifests/topolvm/17.4.0.yaml`: lvmd on the host (`lvmd.managed: false`, the node plugin on the host socket `/run/topolvm/lvmd.sock`), storage capacity tracking, no scheduler extender, no pod webhook and so no cert-manager, no snapshot sidecar, one controller replica, the `LogicalVolume` CRD included. `image-topolvm-topolvm`, `topolvm-airgap-images`. `lib.topolvm` |
+| `lvmd` 0.43.0 | `packages.<system>.lvmd`, `pkgs.lvmd` (`overlays.kubernetes`): TopoLVM's lvmd alone, for the host's systemd unit (the consumer's). `checks.lvmd-version` holds it to the chart's app version |
+| hcloud-cloud-controller-manager 1.39.3 | `manifests/hcloud-ccm/1.39.3.yaml`: private networks on, the node, node-lifecycle and route controllers, no Service controller (no load balancers), host network, every taint tolerated, the API server named. `image-hcloud-ccm-controller`, `hcloud-ccm-airgap-images`. `lib.hcloud-ccm` |
+| hcloud-csi-driver 2.25.0 | `manifests/hcloud-csi/2.25.0.yaml`: the chart's defaults, the class `hcloud-volumes` not the default class, metrics on. `image-hcloud-csi-<driver, attacher, resizer, provisioner, livenessprobe, node-driver-registrar>`, `hcloud-csi-airgap-images`. `lib.hcloud-csi` |
+
+Per-cluster facts (the pod range, the Hetzner network, the API server
+address, the token Secret's name) are sentinels in the two Hetzner
+manifests; `lib.hcloud-ccm.render { clusterCIDR; network; apiServerHost; }`
+and `lib.hcloud-csi.render {}` return the text with them replaced, with
+no build. `checks.<name>-placeholders-<version>` keeps the sentinels and
+the declared placeholders equal.
 
 ## Images and airgap
 
@@ -179,6 +211,11 @@ latest afterwards, then run `sync-locks` in the same commit so
 `devenv.yaml`/`devenv.lock` follow (`checks.lock-sync`
 enforces it).
 
+TopoLVM, hcloud-cloud-controller-manager, hcloud-csi-driver and `lvmd`:
+the same steps per component, in
+[documentation/docs/kubernetes-artifacts.md](documentation/docs/kubernetes-artifacts.md)
+("Bumping a component").
+
 ## Development
 
 Needs Nix and devenv. The shell is the devenv CLI (`devenv.yaml` imports the
@@ -191,8 +228,9 @@ devenv allow           # auto-activation (after `devenv hook`)
 fmt                    # treefmt: alejandra, deadnix, nixf-diagnose,
                        # shellcheck, sizelint, statix
 check                  # nix flake check: treefmt, lock-sync, docs and
-                       # slides, per-minor k8s parity, cilium
-                       # airgap completeness
+                       # slides, per-minor k8s parity, manifest
+                       # freshness and airgap completeness per
+                       # component, lvmd-version
 docs-build             # static docs to ./result-docs (nix build
                        # .#documentation); open index.html from disk
 devenv up              # live docs :8981 and slides :8982

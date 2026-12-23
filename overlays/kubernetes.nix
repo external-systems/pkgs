@@ -60,4 +60,9 @@ in {
   k3s_1_36 = mkK3s "1_36";
   k3s_1_37 = mkK3s "1_37";
   k3s = final.k3s_1_37;
+
+  # TopoLVM's lvmd for hosts that run it as a systemd service (the
+  # TopoLVM profile here has no lvmd pod). Same version as the pinned
+  # chart's app (pkgs/topolvm).
+  lvmd = final.callPackage ../pkgs/lvmd/package.nix {};
 }
