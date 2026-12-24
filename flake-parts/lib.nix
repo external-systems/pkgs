@@ -31,14 +31,27 @@
   # supports (from its upstream support matrix, recorded in the
   # component's versions.nix). pkgs packages every distro minor; the
   # consumer refuses one that a component does not list (clanServices
-  # does, at eval). `supportedMinors` is the packaged minors every
-  # component lists; `defaultMinor` is the newest of them.
+  # does, at eval).
+  #
+  # Cilium runs in every cluster: `supportedMinors` is the packaged
+  # minors every always-on component lists, `defaultMinor` the newest of
+  # them. The optional components (off unless a cluster enables them)
+  # never narrow that list: the consumer asks `supports "<component>"
+  # "<minor>"` for a cluster that enables one.
+  alwaysOn = ["cilium"];
   componentSupport = {
     cilium = (import ../pkgs/cilium/versions.nix).k8sMinors;
+    hcloud-ccm = (import ../pkgs/hcloud-ccm/versions.nix).k8sMinors;
+    hcloud-csi = (import ../pkgs/hcloud-csi/versions.nix).k8sMinors;
+    topolvm = (import ../pkgs/topolvm/versions.nix).k8sMinors;
   };
+  supports = component: minor:
+    if componentSupport ? ${component}
+    then builtins.elem minor componentSupport.${component}
+    else throw "pkgs: lib.versions.supports: no component ${component}; known: ${lib.concatStringsSep ", " (builtins.attrNames componentSupport)}";
   supportedMinors =
     builtins.filter
-    (minor: lib.all (supported: builtins.elem minor supported) (builtins.attrValues componentSupport))
+    (minor: lib.all (component: supports component minor) alwaysOn)
     minors;
 in {
   # flake.lib is not merged by flake-parts unless an option is declared;
@@ -65,7 +78,8 @@ in {
       # checks.k8s-version-parity-<minor>.
       inherit matrix;
       latestMinor = "1.37";
-      inherit componentSupport supportedMinors;
+      inherit componentSupport supportedMinors supports;
+      alwaysOnComponents = alwaysOn;
       defaultMinor = lib.last supportedMinors;
     }
     # Latest-minor aliases — the historical flat shape consumers already

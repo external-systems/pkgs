@@ -33,6 +33,7 @@
           ifstate
           dhcpcd
           dhcpcd_latest
+          lvmd
           rke2
           rke2_1_35
           rke2_1_36

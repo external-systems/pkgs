@@ -18,6 +18,7 @@
         {"Terranix design" = "terranix-design.md";}
         {"NixOS image for Hetzner Cloud" = "nixos-cloud-image.md";}
         {"Cilium profiles" = "cilium.md";}
+        {"Kubernetes artifacts" = "kubernetes-artifacts.md";}
       ];
     };
   };
