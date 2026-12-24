@@ -65,8 +65,8 @@
     then null
     else lib.elemAt m 3;
   gitDeps = map (p: p.name) (lib.filter (p:
-    p.source ? git && lib.elem (ownerOf p.source.git) stampOwners)
-  lock.package);
+      p.source ? git && lib.elem (ownerOf p.source.git) stampOwners)
+    lock.package);
 
   interpreter =
     if python != null

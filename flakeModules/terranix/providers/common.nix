@@ -44,10 +44,11 @@
     if infra == null
     then lib.genAttrs kinds (_: {})
     else infra.ofStack stack;
-  unclaimed = lib.concatMap (kind:
-    map (name: "${kind}.${name} (provider ${of.${kind}.${name}.provider})")
-    (lib.subtractLists config.infra.claimed.${kind} (lib.attrNames of.${kind})))
-  kinds;
+  unclaimed =
+    lib.concatMap (kind:
+      map (name: "${kind}.${name} (provider ${of.${kind}.${name}.provider})")
+      (lib.subtractLists config.infra.claimed.${kind} (lib.attrNames of.${kind})))
+    kinds;
 in {
   options.infra = {
     addresses = mkOption {

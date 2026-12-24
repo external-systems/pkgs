@@ -326,30 +326,31 @@ in {
     infra.stacks = lib.genAttrs discovered (_: {});
 
     perSystem = {pkgs, ...}: let
-      stacks = lib.mapAttrs (name: s:
-        mkStack {
-          inherit pkgs name;
-          inherit (s) providers extraModules;
-          inherit state;
-          inherit (s) test environment;
-          dependsOn = dependsOnOf name;
-          teardownChecks = s.teardownChecks pkgs;
-          module = "${root}/${name}";
-          extraArgs =
-            lib.optionalAttrs hasFleet {
-              inherit (cfg) fleet;
-              infra = join;
-            }
-            // lib.optionalAttrs (cfg.adminKeys ? ${envName s.environment}) {
-              # Type and key only: a provider replaces its key object
-              # when the comment changes, and the comment is no key.
-              adminSshPublicKey = lib.concatStringsSep " " (lib.take 2 (lib.splitString " " (lib.fileContents (lib.head cfg.adminKeys.${envName s.environment}))));
-            }
-            // cfg.extraArgs
-            // s.extraArgs;
-          envSchemaDir = envSchemaDirOf name;
-        })
-      cfg.stacks;
+      stacks =
+        lib.mapAttrs (name: s:
+          mkStack {
+            inherit pkgs name;
+            inherit (s) providers extraModules;
+            inherit state;
+            inherit (s) test environment;
+            dependsOn = dependsOnOf name;
+            teardownChecks = s.teardownChecks pkgs;
+            module = "${root}/${name}";
+            extraArgs =
+              lib.optionalAttrs hasFleet {
+                inherit (cfg) fleet;
+                infra = join;
+              }
+              // lib.optionalAttrs (cfg.adminKeys ? ${envName s.environment}) {
+                # Type and key only: a provider replaces its key object
+                # when the comment changes, and the comment is no key.
+                adminSshPublicKey = lib.concatStringsSep " " (lib.take 2 (lib.splitString " " (lib.fileContents (lib.head cfg.adminKeys.${envName s.environment}))));
+              }
+              // cfg.extraArgs
+              // s.extraArgs;
+            envSchemaDir = envSchemaDirOf name;
+          })
+        cfg.stacks;
     in {
       packages =
         lib.mapAttrs' (name: s: lib.nameValuePair "tofu-${name}" s.wrapper) stacks
