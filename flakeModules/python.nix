@@ -74,12 +74,13 @@ in {
   config.vmTests.tests = lib.mkIf (cfg.enable && cfg.vmTest.enable && cliProjects != []) {
     python-cli = {hostPkgs, ...}: let
       packages = map (name: self.packages.${hostPkgs.stdenv.hostPlatform.system}.${name}) cliProjects;
-      scripts = lib.concatMap (name:
-        map (s: {
-          project = name;
-          script = s;
-        }) (scriptsOf name))
-      cliProjects;
+      scripts =
+        lib.concatMap (name:
+          map (s: {
+            project = name;
+            script = s;
+          }) (scriptsOf name))
+        cliProjects;
     in {
       nodes.machine = {
         environment.systemPackages = packages;
@@ -268,13 +269,13 @@ in {
       );
 
       apps = lib.mapAttrs (_: lib.mkDefault) (lib.listToAttrs (lib.concatMap (name:
-        map (s:
-          lib.nameValuePair s {
-            type = "app";
-            program = "${packages.${name}}/bin/${s}";
-            meta.description = "Run ${s} from ${name}";
-          }) (scriptsOf name))
-      cliProjects));
+          map (s:
+            lib.nameValuePair s {
+              type = "app";
+              program = "${packages.${name}}/bin/${s}";
+              meta.description = "Run ${s} from ${name}";
+            }) (scriptsOf name))
+        cliProjects));
 
       checks =
         {

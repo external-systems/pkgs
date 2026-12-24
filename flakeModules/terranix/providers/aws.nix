@@ -52,8 +52,8 @@
   # from the top of its zone's /64, away from the addresses AWS hands
   # to instances.
   entryPrefix = lib.listToAttrs (lib.imap0 (i: name:
-    lib.nameValuePair name "\${cidrsubnet(aws_subnet.${floating6.${name}.location}.ipv6_cidr_block, 16, ${toString (65280 + i)})}")
-  (lib.attrNames floating6));
+      lib.nameValuePair name "\${cidrsubnet(aws_subnet.${floating6.${name}.location}.ipv6_cidr_block, 16, ${toString (65280 + i)})}")
+    (lib.attrNames floating6));
   archs = lib.unique (map (m: m.arch) (lib.attrValues machines));
   # AWS's names for the two architectures.
   awsArch = {
@@ -224,21 +224,21 @@ in {
     };
 
     data.aws_ami = lib.listToAttrs (map (arch:
-      lib.nameValuePair "nixos-${arch}" {
-        owners = [cfg.ami.owner];
-        most_recent = true;
-        filter = [
-          {
-            name = "name";
-            values = ["nixos/${cfg.ami.release}*"];
-          }
-          {
-            name = "architecture";
-            values = [awsArch.${arch}];
-          }
-        ];
-      })
-    archs);
+        lib.nameValuePair "nixos-${arch}" {
+          owners = [cfg.ami.owner];
+          most_recent = true;
+          filter = [
+            {
+              name = "name";
+              values = ["nixos/${cfg.ami.release}*"];
+            }
+            {
+              name = "architecture";
+              values = [awsArch.${arch}];
+            }
+          ];
+        })
+      archs);
 
     resource = {
       aws_vpc.main = {
@@ -273,15 +273,15 @@ in {
       };
 
       aws_subnet = lib.listToAttrs (lib.imap0 (i: zone:
-        lib.nameValuePair zone {
-          vpc_id = ref "aws_vpc.main" "id";
-          availability_zone = zone;
-          cidr_block = "\${cidrsubnet(aws_vpc.main.cidr_block, 8, ${toString i})}";
-          ipv6_cidr_block = "\${cidrsubnet(aws_vpc.main.ipv6_cidr_block, 8, ${toString i})}";
-          assign_ipv6_address_on_creation = true;
-          tags = tags "${fleet.meta.name}-${stack}-${zone}";
-        })
-      zones);
+          lib.nameValuePair zone {
+            vpc_id = ref "aws_vpc.main" "id";
+            availability_zone = zone;
+            cidr_block = "\${cidrsubnet(aws_vpc.main.cidr_block, 8, ${toString i})}";
+            ipv6_cidr_block = "\${cidrsubnet(aws_vpc.main.ipv6_cidr_block, 8, ${toString i})}";
+            assign_ipv6_address_on_creation = true;
+            tags = tags "${fleet.meta.name}-${stack}-${zone}";
+          })
+        zones);
 
       aws_route_table_association = lib.genAttrs zones (zone: {
         subnet_id = ref "aws_subnet.${zone}" "id";
@@ -332,50 +332,51 @@ in {
         tags = tags "${fleet.meta.name}-${stack}-admin";
       };
 
-      aws_instance = lib.mapAttrs (name: m:
-        {
-          ami = ref "data.aws_ami.nixos-${m.arch}" "id";
-          instance_type = m.type;
-          subnet_id = ref "aws_subnet.${m.location}" "id";
-          key_name = ref "aws_key_pair.admin" "key_name";
-          vpc_security_group_ids =
-            [(ref "aws_security_group.nodes" "id")]
-            ++ lib.optional (withOwnPorts ? ${name}) (ref "aws_security_group.${name}" "id");
-          associate_public_ip_address = m.ipv4;
-          # AWS drops packets an instance forwards unless told not to.
-          source_dest_check = !m.forwards;
-          ipv6_address_count = 1;
-          root_block_device = {
-            volume_size = cfg.rootVolumeGb;
-            volume_type = "gp3";
-            tags = tags name;
-          };
-          # IMDSv2 only: a request forged through a service cannot
-          # read the metadata. Also on its IPv6 address (fd00:ec2::254),
-          # which is off unless asked for.
-          metadata_options = {
-            http_tokens = "required";
-            http_protocol_ipv6 = "enabled";
-          };
-          tags = tags name // m.labels;
-          # The routes must be there before the first boot fetches
-          # the SSH key and the machine is called up.
-          depends_on = ["aws_route.ipv4" "aws_route.ipv6"];
-          lifecycle.ignore_changes = ["ami" "user_data" "key_name"];
-        }
-        // lib.optionalAttrs m.spot {
-          instance_market_options = {
-            market_type = "spot";
-            spot_options = {
-              spot_instance_type = "one-time";
-              instance_interruption_behavior = "terminate";
+      aws_instance =
+        lib.mapAttrs (name: m:
+          {
+            ami = ref "data.aws_ami.nixos-${m.arch}" "id";
+            instance_type = m.type;
+            subnet_id = ref "aws_subnet.${m.location}" "id";
+            key_name = ref "aws_key_pair.admin" "key_name";
+            vpc_security_group_ids =
+              [(ref "aws_security_group.nodes" "id")]
+              ++ lib.optional (withOwnPorts ? ${name}) (ref "aws_security_group.${name}" "id");
+            associate_public_ip_address = m.ipv4;
+            # AWS drops packets an instance forwards unless told not to.
+            source_dest_check = !m.forwards;
+            ipv6_address_count = 1;
+            root_block_device = {
+              volume_size = cfg.rootVolumeGb;
+              volume_type = "gp3";
+              tags = tags name;
             };
-          };
-        }
-        // lib.optionalAttrs (lib.hasPrefix "t" m.type) {
-          credit_specification.cpu_credits = cfg.cpuCredits;
-        })
-      machines;
+            # IMDSv2 only: a request forged through a service cannot
+            # read the metadata. Also on its IPv6 address (fd00:ec2::254),
+            # which is off unless asked for.
+            metadata_options = {
+              http_tokens = "required";
+              http_protocol_ipv6 = "enabled";
+            };
+            tags = tags name // m.labels;
+            # The routes must be there before the first boot fetches
+            # the SSH key and the machine is called up.
+            depends_on = ["aws_route.ipv4" "aws_route.ipv6"];
+            lifecycle.ignore_changes = ["ami" "user_data" "key_name"];
+          }
+          // lib.optionalAttrs m.spot {
+            instance_market_options = {
+              market_type = "spot";
+              spot_options = {
+                spot_instance_type = "one-time";
+                instance_interruption_behavior = "terminate";
+              };
+            };
+          }
+          // lib.optionalAttrs (lib.hasPrefix "t" m.type) {
+            credit_specification.cpu_credits = cfg.cpuCredits;
+          })
+        machines;
     };
 
     infra = {

@@ -298,20 +298,21 @@ in {
     data = {
       # The org image per architecture in use.
       hcloud_image = lib.mkIf cfg.orgImage (lib.listToAttrs (map (arch:
-        lib.nameValuePair "nixos-${arch}" {
-          with_selector = "org-image=nixos";
-          with_architecture = hetznerArch.${arch};
-          most_recent = true;
-        })
-      archs));
+          lib.nameValuePair "nixos-${arch}" {
+            with_selector = "org-image=nixos";
+            with_architecture = hetznerArch.${arch};
+            most_recent = true;
+          })
+        archs));
 
       # Addresses another stack allocated for this stack's servers.
-      hcloud_primary_ip = lib.concatMapAttrs (name: m:
-        lib.optionalAttrs (!(allocated ? ${name})) (
-          {"${name}-v6".name = "${name}-v6";}
-          // lib.optionalAttrs m.ipv4 {"${name}-v4".name = "${name}-v4";}
-        ))
-      attaching;
+      hcloud_primary_ip =
+        lib.concatMapAttrs (name: m:
+          lib.optionalAttrs (!(allocated ? ${name})) (
+            {"${name}-v6".name = "${name}-v6";}
+            // lib.optionalAttrs m.ipv4 {"${name}-v4".name = "${name}-v4";}
+          ))
+        attaching;
     };
 
     resource = {
@@ -363,65 +364,67 @@ in {
         };
       };
 
-      hcloud_primary_ip = lib.concatMapAttrs (name: m: let
-        address = family:
-          {
-            name = "${name}-${family}";
-            type =
-              if family == "v4"
-              then "ipv4"
-              else "ipv6";
-            inherit (m) location;
-            # The address is the point: it stays when its server goes.
-            auto_delete = false;
-            inherit labels;
-            lifecycle = keep name;
-          }
-          // addressProtection name;
-      in
-        {"${name}-v6" = address "v6";}
-        // lib.optionalAttrs m.ipv4 {"${name}-v4" = address "v4";})
-      allocated;
-
-      hcloud_server = lib.mapAttrs (name: m:
-        {
-          inherit name;
-          inherit (m) location;
-          server_type = m.type;
-          image =
-            if cfg.orgImage
-            then ref "data.hcloud_image.nixos-${m.arch}" "id"
-            else cfg.image;
-          ssh_keys = [(ref "hcloud_ssh_key.admin" "id")];
-          # The firewalls select the server by its labels; they must
-          # exist before it boots.
-          depends_on =
-            ["hcloud_firewall.nodes"]
-            ++ lib.optional (withOwnPorts ? ${name}) "hcloud_firewall.${name}"
-            ++ map (g: "hcloud_firewall.group-${g}") m.firewalls;
-          public_net =
+      hcloud_primary_ip =
+        lib.concatMapAttrs (name: m: let
+          address = family:
             {
-              ipv4_enabled = m.ipv4;
-              ipv6_enabled = true;
+              name = "${name}-${family}";
+              type =
+                if family == "v4"
+                then "ipv4"
+                else "ipv6";
+              inherit (m) location;
+              # The address is the point: it stays when its server goes.
+              auto_delete = false;
+              inherit labels;
+              lifecycle = keep name;
             }
-            // lib.optionalAttrs (attaching ? ${name}) (
-              {ipv6 = ref (primary name "v6") "id";}
-              // lib.optionalAttrs m.ipv4 {ipv4 = ref (primary name "v4") "id";}
-            );
-          labels =
-            labels
-            // {machine = name;}
-            // lib.listToAttrs (map (g: lib.nameValuePair (groupLabel g) "true") m.firewalls)
-            // m.labels;
-          lifecycle = {ignore_changes = ["image" "user_data" "ssh_keys"];} // lib.optionalAttrs (protected name) (keep name);
-        }
-        // lib.optionalAttrs cfg.placementGroup.enable {placement_group_id = ref "hcloud_placement_group.main" "id";}
-        // lib.optionalAttrs (protected name) {
-          delete_protection = true;
-          # Hetzner wants both protections equal on a server.
-          rebuild_protection = true;
-        })
-      servers;
+            // addressProtection name;
+        in
+          {"${name}-v6" = address "v6";}
+          // lib.optionalAttrs m.ipv4 {"${name}-v4" = address "v4";})
+        allocated;
+
+      hcloud_server =
+        lib.mapAttrs (name: m:
+          {
+            inherit name;
+            inherit (m) location;
+            server_type = m.type;
+            image =
+              if cfg.orgImage
+              then ref "data.hcloud_image.nixos-${m.arch}" "id"
+              else cfg.image;
+            ssh_keys = [(ref "hcloud_ssh_key.admin" "id")];
+            # The firewalls select the server by its labels; they must
+            # exist before it boots.
+            depends_on =
+              ["hcloud_firewall.nodes"]
+              ++ lib.optional (withOwnPorts ? ${name}) "hcloud_firewall.${name}"
+              ++ map (g: "hcloud_firewall.group-${g}") m.firewalls;
+            public_net =
+              {
+                ipv4_enabled = m.ipv4;
+                ipv6_enabled = true;
+              }
+              // lib.optionalAttrs (attaching ? ${name}) (
+                {ipv6 = ref (primary name "v6") "id";}
+                // lib.optionalAttrs m.ipv4 {ipv4 = ref (primary name "v4") "id";}
+              );
+            labels =
+              labels
+              // {machine = name;}
+              // lib.listToAttrs (map (g: lib.nameValuePair (groupLabel g) "true") m.firewalls)
+              // m.labels;
+            lifecycle = {ignore_changes = ["image" "user_data" "ssh_keys"];} // lib.optionalAttrs (protected name) (keep name);
+          }
+          // lib.optionalAttrs cfg.placementGroup.enable {placement_group_id = ref "hcloud_placement_group.main" "id";}
+          // lib.optionalAttrs (protected name) {
+            delete_protection = true;
+            # Hetzner wants both protections equal on a server.
+            rebuild_protection = true;
+          })
+        servers;
 
       hcloud_network = lib.mkIf private {
         main =
@@ -445,89 +448,93 @@ in {
       # Its own resource, not the server's `network` block: attaching
       # then never replaces a server.
       hcloud_server_network = lib.mkIf private (lib.mapAttrs (name: _:
-        {
-          server_id = ref "hcloud_server.${name}" "id";
-          subnet_id = ref "hcloud_network_subnet.nodes" "id";
-        }
-        # Hetzner picks the address the first time; from then on the
-        # committed fact pins it.
-        // lib.optionalAttrs (privateOf name != null) {ip = privateOf name;})
-      servers);
+          {
+            server_id = ref "hcloud_server.${name}" "id";
+            subnet_id = ref "hcloud_network_subnet.nodes" "id";
+          }
+          # Hetzner picks the address the first time; from then on the
+          # committed fact pins it.
+          // lib.optionalAttrs (privateOf name != null) {ip = privateOf name;})
+        servers);
 
-      hcloud_floating_ip = lib.mapAttrs (name: e:
-        {
-          inherit name;
-          type = e.family;
-          home_location = e.location;
-          inherit labels;
-          # floating-ip moves it at run time; tofu never assigns it.
-          lifecycle = {ignore_changes = ["server_id"];} // keep name;
-        }
-        // addressProtection name)
-      floating;
-
-      hcloud_storage_box = lib.mapAttrs (name: b:
-        {
-          inherit name labels;
-          inherit (b) location;
-          storage_box_type = b.type;
-          password = "\${var.${passwordVar [name]}}";
-          access_settings = {
-            ssh_enabled = b.access.ssh;
-            samba_enabled = b.access.samba;
-            webdav_enabled = b.access.webdav;
-            reachable_externally = b.access.external;
-          };
-          # The data is the point: it outlives any plan. SSH keys are
-          # never set here (a change would replace the box): they go
-          # into the box's .ssh/authorized_keys.
-          lifecycle = keep name;
-        }
-        // lib.optionalAttrs (b.snapshotPlan != null) {
-          snapshot_plan = {
-            inherit (b.snapshotPlan) hour minute;
-            max_snapshots = b.snapshotPlan.maxSnapshots;
-          };
-        }
-        // protection name)
-      boxes;
-
-      hcloud_storage_box_subaccount = lib.concatMapAttrs (box: b:
-        lib.mapAttrs' (sub: a:
-          lib.nameValuePair "${box}-${sub}" {
-            name = sub;
-            storage_box_id = ref "hcloud_storage_box.${box}" "id";
-            home_directory = a.homeDirectory;
-            password = "\${var.${passwordVar [box sub]}}";
-            access_settings = {
-              ssh_enabled = a.ssh;
-              samba_enabled = a.samba;
-              webdav_enabled = a.webdav;
-              reachable_externally = a.external;
-              inherit (a) readonly;
-            };
+      hcloud_floating_ip =
+        lib.mapAttrs (name: e:
+          {
+            inherit name;
+            type = e.family;
+            home_location = e.location;
             inherit labels;
+            # floating-ip moves it at run time; tofu never assigns it.
+            lifecycle = {ignore_changes = ["server_id"];} // keep name;
+          }
+          // addressProtection name)
+        floating;
+
+      hcloud_storage_box =
+        lib.mapAttrs (name: b:
+          {
+            inherit name labels;
+            inherit (b) location;
+            storage_box_type = b.type;
+            password = "\${var.${passwordVar [name]}}";
+            access_settings = {
+              ssh_enabled = b.access.ssh;
+              samba_enabled = b.access.samba;
+              webdav_enabled = b.access.webdav;
+              reachable_externally = b.access.external;
+            };
+            # The data is the point: it outlives any plan. SSH keys are
+            # never set here (a change would replace the box): they go
+            # into the box's .ssh/authorized_keys.
+            lifecycle = keep name;
+          }
+          // lib.optionalAttrs (b.snapshotPlan != null) {
+            snapshot_plan = {
+              inherit (b.snapshotPlan) hour minute;
+              max_snapshots = b.snapshotPlan.maxSnapshots;
+            };
+          }
+          // protection name)
+        boxes;
+
+      hcloud_storage_box_subaccount =
+        lib.concatMapAttrs (box: b:
+          lib.mapAttrs' (sub: a:
+            lib.nameValuePair "${box}-${sub}" {
+              name = sub;
+              storage_box_id = ref "hcloud_storage_box.${box}" "id";
+              home_directory = a.homeDirectory;
+              password = "\${var.${passwordVar [box sub]}}";
+              access_settings = {
+                ssh_enabled = a.ssh;
+                samba_enabled = a.samba;
+                webdav_enabled = a.webdav;
+                reachable_externally = a.external;
+                inherit (a) readonly;
+              };
+              inherit labels;
+            })
+          b.subaccounts)
+        boxes;
+    };
+
+    variable =
+      lib.concatMapAttrs (box: b:
+        {
+          ${passwordVar [box]} = {
+            type = "string";
+            sensitive = true;
+            description = "Password of the storage box ${box} (TF_VAR_${passwordVar [box]}).";
+          };
+        }
+        // lib.mapAttrs' (sub: _:
+          lib.nameValuePair (passwordVar [box sub]) {
+            type = "string";
+            sensitive = true;
+            description = "Password of the sub-account ${sub} of the storage box ${box} (TF_VAR_${passwordVar [box sub]}).";
           })
         b.subaccounts)
       boxes;
-    };
-
-    variable = lib.concatMapAttrs (box: b:
-      {
-        ${passwordVar [box]} = {
-          type = "string";
-          sensitive = true;
-          description = "Password of the storage box ${box} (TF_VAR_${passwordVar [box]}).";
-        };
-      }
-      // lib.mapAttrs' (sub: _:
-        lib.nameValuePair (passwordVar [box sub]) {
-          type = "string";
-          sensitive = true;
-          description = "Password of the sub-account ${sub} of the storage box ${box} (TF_VAR_${passwordVar [box sub]}).";
-        })
-      b.subaccounts)
-    boxes;
 
     infra = {
       admin.enable = servers != {};

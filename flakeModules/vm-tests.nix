@@ -229,11 +229,11 @@ in {
       totalCores = totals.cores;
     in
       lib.concatLists (lib.mapAttrsToList (node: vm:
-        lib.optional (vm.memorySize > cfg.limits.memorySize)
-        "${name}: node ${node} memorySize ${toString vm.memorySize} MiB > ${toString cfg.limits.memorySize}"
-        ++ lib.optional (vm.cores > cfg.limits.cores)
-        "${name}: node ${node} cores ${toString vm.cores} > ${toString cfg.limits.cores}")
-      vms)
+          lib.optional (vm.memorySize > cfg.limits.memorySize)
+          "${name}: node ${node} memorySize ${toString vm.memorySize} MiB > ${toString cfg.limits.memorySize}"
+          ++ lib.optional (vm.cores > cfg.limits.cores)
+          "${name}: node ${node} cores ${toString vm.cores} > ${toString cfg.limits.cores}")
+        vms)
       ++ lib.optional (total > cfg.limits.totalMemorySize)
       "${name}: VMs total ${toString total} MiB > ${toString cfg.limits.totalMemorySize}"
       ++ lib.optional (totalCores > cfg.limits.totalCores)
@@ -269,19 +269,20 @@ in {
     # time, since evaluating every test of a large repo in one process
     # can need tens of GB.
     staticChecks = {
-      perTest = lib.mapAttrs (name: test:
-        failOn "vm-tests-check-${name}" {
-          # Read by `vm-test --all` to pack tests into vmTests.parallel.
-          # "VMs MiB vCPUs testDrv"; the drv lets --resume tell a pass of
-          # this test from a pass of an older version of it.
-          sizes = let
-            t = totalsOf test;
-          in "${toString t.vms} ${toString t.memorySize} ${toString t.cores} ${builtins.unsafeDiscardStringContext test.drvPath}";
-          # In the env so instantiating this check evaluates the whole
-          # test; the context is dropped, so the test is never built.
-          testDrv = builtins.unsafeDiscardStringContext test.drvPath;
-        } (problemsOf name test))
-      tests;
+      perTest =
+        lib.mapAttrs (name: test:
+          failOn "vm-tests-check-${name}" {
+            # Read by `vm-test --all` to pack tests into vmTests.parallel.
+            # "VMs MiB vCPUs testDrv"; the drv lets --resume tell a pass of
+            # this test from a pass of an older version of it.
+            sizes = let
+              t = totalsOf test;
+            in "${toString t.vms} ${toString t.memorySize} ${toString t.cores} ${builtins.unsafeDiscardStringContext test.drvPath}";
+            # In the env so instantiating this check evaluates the whole
+            # test; the context is dropped, so the test is never built.
+            testDrv = builtins.unsafeDiscardStringContext test.drvPath;
+          } (problemsOf name test))
+        tests;
 
       eval = pkgs.writeText "vm-tests-eval" (lib.concatLines (lib.mapAttrsToList
         (name: test: "${name} ${builtins.unsafeDiscardStringContext test.drvPath}")
@@ -775,11 +776,12 @@ in {
       # is a new derivation and boots again, also on a remote builder
       # (Nix never sends a `nix build --rebuild` to one). Pure
       # evaluation reads "", which never names a real run.
-      vmTestsFresh = lib.mapAttrs (_: test:
-        test.overrideTestDerivation (_: {
-          vmTestRun = builtins.getEnv "VM_TEST_RUN";
-        }))
-      tests;
+      vmTestsFresh =
+        lib.mapAttrs (_: test:
+          test.overrideTestDerivation (_: {
+            vmTestRun = builtins.getEnv "VM_TEST_RUN";
+          }))
+        tests;
       # `vm-test --check`, whether or not they are also in checks.
       vmTestChecks = staticChecks;
     };

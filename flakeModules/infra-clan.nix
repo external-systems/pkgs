@@ -88,13 +88,14 @@ in {
     clan = {
       meta.name = join.fleet.meta.name;
 
-      inventory.machines = lib.mapAttrs (_: m:
-        {inherit (m.intent) tags;}
-        # Until the first apply there is no address to deploy to.
-        // lib.optionalAttrs (m.facts != null) {
-          deploy.targetHost = "root@${address m.facts}?IdentityFile=~/.cache/org-clan-keys/${builtins.hashFile "sha256" (lib.head (keysOf m.intent))}.pub&IdentitiesOnly=yes&StrictHostKeyChecking=accept-new";
-        })
-      join.machines;
+      inventory.machines =
+        lib.mapAttrs (_: m:
+          {inherit (m.intent) tags;}
+          # Until the first apply there is no address to deploy to.
+          // lib.optionalAttrs (m.facts != null) {
+            deploy.targetHost = "root@${address m.facts}?IdentityFile=~/.cache/org-clan-keys/${builtins.hashFile "sha256" (lib.head (keysOf m.intent))}.pub&IdentitiesOnly=yes&StrictHostKeyChecking=accept-new";
+          })
+        join.machines;
 
       machines =
         lib.mapAttrs (name: m: {

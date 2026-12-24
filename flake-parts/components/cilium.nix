@@ -90,13 +90,13 @@ in {
     # Committed-manifest registry: update-manifests re-renders each entry
     # (package output) into manifests/<path>.
     manifestArtifacts = lib.mergeAttrsList (lib.mapAttrsToList (profile: _:
-      lib.mapAttrs' (version: _:
-        lib.nameValuePair "cilium${tag profile}-${suffix version}" {
-          package = manifestPackageOf profile version;
-          path = "cilium${tag profile}/${version}.yaml";
-        })
-      releases)
-    profiles);
+        lib.mapAttrs' (version: _:
+          lib.nameValuePair "cilium${tag profile}-${suffix version}" {
+            package = manifestPackageOf profile version;
+            path = "cilium${tag profile}/${version}.yaml";
+          })
+        releases)
+      profiles);
     cilium = {
       inherit (versions) default;
       versions = builtins.attrNames releases;

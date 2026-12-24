@@ -5,7 +5,7 @@
 # (templates/default).
 inputs:
   nixpkgs:
-    url: github:NixOS/nixpkgs/c555305170f8bdcc9d420912c04cdf3d6d61d08c
+    url: github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6
   git-hooks:
     url: github:cachix/git-hooks.nix/5c6bf7c418b4abf003e6d00d231e87f5e6ad5230
     inputs:

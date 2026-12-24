@@ -153,15 +153,16 @@ in {
       {
         # The disk's architecture, not the tools': it picks the type of
         # the root partition.
-        systemdRepartFlags = map (flag:
-          if lib.hasPrefix "--architecture=" flag
-          then "--architecture=${
-            if isx86_64
-            then "x86-64"
-            else "arm64"
-          }"
-          else flag)
-        old.systemdRepartFlags;
+        systemdRepartFlags =
+          map (flag:
+            if lib.hasPrefix "--architecture=" flag
+            then "--architecture=${
+              if isx86_64
+              then "x86-64"
+              else "arm64"
+            }"
+            else flag)
+          old.systemdRepartFlags;
       }
       // lib.optionalAttrs isx86_64 {
         postBuild = ''
