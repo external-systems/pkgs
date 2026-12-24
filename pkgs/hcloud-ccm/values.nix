@@ -9,6 +9,7 @@
 {
   images,
   placeholders,
+  ...
 }: {
   image = {
     repository = images.controller.repo;
@@ -32,11 +33,13 @@
   };
 
   # The chart's own args (cloud-provider, route reconciliation on node
-  # events, no webhook port) stay; the controllers are named, so a new
-  # upstream controller never starts unasked. `*` is the three wanted
-  # ones: cloud-node-controller, cloud-node-lifecycle-controller and
-  # node-route-controller (k8s.io/cloud-provider v0.37 names).
-  args.controllers = "*,-service-lb-controller";
+  # events, no webhook port) stay. The controllers are an allow-list of
+  # exactly the three decided ones, by their k8s.io/cloud-provider v0.37
+  # names (names/controller_names.go; hccm 1.39.3 builds on v0.37.2): no
+  # `*`, so a controller upstream adds later never starts by itself, and
+  # service-lb-controller is not in it. checks.hcloud-ccm-contract-*
+  # pins the rendered flag.
+  args.controllers = "cloud-node-controller,cloud-node-lifecycle-controller,node-route-controller";
 
   env = {
     HCLOUD_TOKEN.valueFrom.secretKeyRef = {

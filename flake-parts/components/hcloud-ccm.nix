@@ -18,7 +18,20 @@ import ./_chart-component.nix {
     network = "example-network";
     apiServerHost = "192.0.2.10";
   };
+  # The flags clanServices builds on: exactly these controllers (an
+  # allow-list, so no Service controller and none upstream adds later),
+  # no load balancers, routes and host network on.
+  contract = {
+    lines = [
+      "--controllers=cloud-node-controller,cloud-node-lifecycle-controller,node-route-controller"
+      "--allocate-node-cidrs=true"
+      "hostNetwork: true"
+    ];
+    once = ["--controllers" "HCLOUD_LOAD_BALANCERS_ENABLED" "HCLOUD_NETWORK_ROUTES_ENABLED"];
+  };
   extraLib = {
+    # The controllers the manifest starts, by their upstream names.
+    controllers = ["cloud-node-controller" "cloud-node-lifecycle-controller" "node-route-controller"];
     # The key of the token in the Secret `tokenSecretName`.
     tokenSecretKey = "token";
     # The node port the controller serves metrics on (host network).

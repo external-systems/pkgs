@@ -5,6 +5,7 @@
 {
   images,
   placeholders,
+  ...
 }: let
   image = name: {
     name = images.${name}.repo;

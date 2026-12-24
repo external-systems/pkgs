@@ -13,9 +13,10 @@ evaluation builds nothing.
 | hcloud-cloud-controller-manager | 1.39.3 | 1.34 to 1.37 | `kube-system` | `lib.hcloud-ccm` |
 | hcloud-csi-driver | 2.25.0 | 1.34 to 1.37 | `kube-system` | `lib.hcloud-csi` |
 | lvmd (package) | 0.43.0 | | the host | `packages.lvmd` |
+| Snapshot controller and CRDs | external-snapshotter 8.6.0 | no row | `kube-system` | `lib.snapshot-controller` |
 
 Cilium is described in the repository README. This page covers the
-other four. They are optional parts of a cluster: pkgs ships them, the
+others. They are optional parts of a cluster: pkgs ships them, the
 consumer decides per cluster whether to apply them.
 
 ## What each component has
@@ -26,9 +27,10 @@ consumer decides per cluster whether to apply them.
 | The profile (the helm values) | `pkgs/<name>/values.nix` |
 | Per-cluster facts as sentinels | `pkgs/<name>/placeholders.nix` |
 | The committed manifest | `manifests/<name>/<version>.yaml` |
-| The wiring, one file for all three | `flake-parts/components/_chart-component.nix` |
+| The wiring, one file for all | `flake-parts/components/_chart-component.nix` |
 
-Outputs, for `<name>` in `topolvm`, `hcloud-ccm`, `hcloud-csi`. The
+Outputs, for `<name>` in `topolvm`, `hcloud-ccm`, `hcloud-csi`,
+`snapshot-controller`. The
 suffix `<v>` is the chart version with underscores (`17_4_0`); the name
 without a suffix is the default release.
 
@@ -43,13 +45,42 @@ without a suffix is the default release.
 | `lib.<name>.default`, `.versions`, `.namespace` | the default chart version, all shipped, the namespace of the render |
 | `lib.<name>.manifest`, `.imagePackageNames`, `.airgapPackageName` | the default release |
 | `lib.<name>.release "<version>"` | `{ version, manifest, imagePackageNames, airgapPackageName, render }` of one release |
+| `checks.<system>.hcloud-ccm-contract-<v>` | the manifest holds the contract flags: the controller allow-list, once, with routes and host network |
 | `lib.versions.componentSupport.<name>` | the Kubernetes minors upstream supports |
+| `lib.versions.supports "<name>" "<minor>"` | whether the component lists that minor |
+
+These three are optional, so their minors never narrow
+`lib.versions.supportedMinors` or `defaultMinor` (those follow the
+always-on components, `lib.versions.alwaysOnComponents`: Cilium). A
+consumer refuses a minor for a cluster that enables a component when
+`lib.versions.supports` says false: TopoLVM 0.43 on 1.37, for example.
 
 The manifests are rewritten in block style (`renderChart`'s
 `blockStyle`): no flow collections such as `verbs: ["get", "list"]`,
 which these charts copy from upstream RBAC files. The build compares
 the result with helm's output as data and fails when they differ. No
 manifest creates its namespace or a Secret.
+
+## Features: variants of one release
+
+A feature is a part of a chart one cluster wants and another does not.
+Helm changes lines inside shared objects for it (a flag of the
+controller, a mounted Secret), so nothing can be cut out of one file:
+every combination is rendered and committed as its own variant, with
+its own package and its own checks.
+
+| TopoLVM variant | File | Package |
+|---|---|---|
+| none | `manifests/topolvm/17.4.0.yaml` | `manifest-topolvm` |
+| `scheduler` | `17.4.0-scheduler.yaml` | `manifest-topolvm-scheduler` |
+| `snapshots` | `17.4.0-snapshots.yaml` | `manifest-topolvm-snapshots` |
+| both | `17.4.0-scheduler-snapshots.yaml` | `manifest-topolvm-scheduler-snapshots` |
+
+The checks carry the variant in their name
+(`manifest-topolvm-scheduler-freshness-17_4_0`). The consumer never
+names a file: `lib.topolvm.render { scheduler = true; }` picks it.
+`lib.topolvm.features` lists the names; `lib.topolvm.manifest` is the
+plain variant.
 
 ## Per-cluster facts: placeholders and `render`
 
@@ -90,18 +121,80 @@ Profile (`pkgs/topolvm/values.nix`), keys of chart 17.4.0:
 |---|---|
 | `lvmd.managed: false`, `node.lvmdEmbedded: false` | no lvmd pod and no lvmd ConfigMap: the host runs lvmd |
 | `node.lvmdSocket: /run/topolvm/lvmd.sock` | the host's socket; the chart mounts its directory from the host (`lib.topolvm.lvmdSocket`) |
-| `controller.storageCapacityTracking.enabled: true` | capacity tracking places pods |
-| `scheduler.enabled: false`, `webhook.podMutatingWebhook.enabled: false`, `cert-manager.enabled: false` | no scheduler extender, so no webhook, no certificate and no cert-manager |
+| `controller.storageCapacityTracking.enabled: true` | capacity tracking places pods, in every variant |
+| `cert-manager.enabled: false`, `webhook.certManager: false` | no cert-manager, ever |
 | `controller.replicaCount: 1`, no PodDisruptionBudget | the chart's two replicas have a required anti-affinity per host; a larger cluster patches its count |
-| `snapshot.enabled: false` | no csi-snapshotter sidecar: it needs the VolumeSnapshot CRDs, which k3s does not ship |
 | one StorageClass `topolvm-provisioner` (xfs, `WaitForFirstConsumer`, expansion, lvmd's default device class), not the default class | which class is the default is the cluster's choice |
+
+Nothing of TopoLVM is shut off for good. Two features, each off unless
+the consumer asks:
+
+| `render` argument | What it adds | What the consumer must add |
+|---|---|---|
+| `scheduler = true` | topolvm-scheduler (a DaemonSet on the control plane nodes, host network, `localhost:9251`, every taint tolerated) and the pod mutating webhook (`--cert-dir=/certs` on the controller, a `MutatingWebhookConfiguration` with `failurePolicy: Fail`) | the webhook's TLS and the kube-scheduler config, below |
+| `snapshots = true` | the csi-snapshotter sidecar in the controller | the VolumeSnapshot CRDs and the snapshot controller (below), a `VolumeSnapshotClass` with driver `topolvm.io`, and thin device classes: TopoLVM snapshots thin volumes only |
+
+Always possible, with no feature:
+
+- **Thin provisioning**: a device class of `type: thin` in the host's
+  `lvmd.yaml`, and a StorageClass with the parameter
+  `topolvm.io/device-class` (`lib.topolvm.deviceClassParameter`). The
+  consumer renders that StorageClass.
+- **Volume expansion**: the class allows it; the resizer sidecar is
+  always there.
+- **Scoring nodes by free space without TopoLVM's scheduler**:
+  kube-scheduler's feature gate `StorageCapacityScoring`
+  (`lib.topolvm.storageCapacityScoringGate`). It is alpha and off from
+  Kubernetes 1.33 to 1.36, beta and on from 1.37 (`kube_features.go` of
+  v1.37.0). On 1.36 and older the consumer passes
+  `--feature-gates=StorageCapacityScoring=true` to kube-scheduler.
+
+### The `scheduler` feature
+
+```nix
+inputs.org-pkgs.lib.topolvm.render {
+  scheduler = true;
+  webhookCABundle = "<base64 of the CA's PEM, one line>";
+  # webhookSecretName = "topolvm-mutatingwebhook";   # default
+  # snapshots = true;
+}
+```
+
+The consumer supplies:
+
+- **The webhook's TLS** (clanServices: clan vars). A CA and a serving
+  certificate for the names in `lib.topolvm.webhook.dnsNames`
+  (`topolvm-controller.topolvm-system.svc` and its `.cluster.local`
+  form), in a Secret of type `kubernetes.io/tls` named
+  `webhookSecretName` in `topolvm-system`, keys `tls.crt` and `tls.key`.
+  The CA goes into `webhookCABundle`. These are the chart's own keys for
+  it: `webhook.certManager: false`, `webhook.secretName`,
+  `webhook.caBundle`.
+- **The kube-scheduler config**: every kube-scheduler gets
+  `lib.topolvm.scheduler.extender` in the `extenders` list of its
+  `KubeSchedulerConfiguration` (`kubescheduler.config.k8s.io/v1`). It
+  points at `http://127.0.0.1:9251` (`lib.topolvm.scheduler.urlPrefix`,
+  `.port`): the extender on the same node.
+    - k3s: kube-scheduler runs inside the k3s server process, on the
+      host: write the config file on every server and pass
+      `--kube-scheduler-arg=config=<file>`.
+    - RKE2: kube-scheduler is a static pod on the host network: the same
+      argument (`kube-scheduler-arg`), and the file must be visible in
+      the pod (`kube-scheduler-extra-mount`).
+    - A config file replaces kube-scheduler's flags for the fields it
+      holds: keep the distro's `clientConnection.kubeconfig` and leader
+      election in it.
+- The webhook never sees pods in `kube-system` and `topolvm-system`
+  (the chart's `ignoreNamespaces`), nor a namespace labelled
+  `topolvm.io/webhook: ignore` (`lib.topolvm.webhook.ignoreLabel`). In
+  every other namespace no pod is created while the controller is down.
 
 The `LogicalVolume` CRD is in the manifest: the chart keeps it under
 `templates/`, not `crds/`, so `lib.chartCrds` has nothing to extract.
 The one image `topolvm-with-sidecar` holds the controller, the node
 plugin and every CSI sidecar.
 
-The consumer supplies:
+In every variant the consumer supplies:
 
 - the namespace `lib.topolvm.namespace`, with Pod Security level
   `privileged` (the node plugin is privileged);
@@ -145,6 +238,28 @@ WantedBy=multi-user.target
   namespaces with `/usr/bin/nsenter` and runs `/sbin/lvm`: right in a
   pod, wrong on a host.
 
+## Snapshot controller and CRDs
+
+`lib.snapshot-controller`, `manifests/snapshot-controller/8.6.0.yaml`,
+`image-snapshot-controller-controller`: the six CRDs (`VolumeSnapshot`,
+`VolumeSnapshotClass`, `VolumeSnapshotContent` and the three group
+snapshot ones) and the snapshot controller of
+kubernetes-csi/external-snapshotter, as upstream ships them (no chart:
+plain files, joined in their kustomization order). The version is the
+csi-snapshotter's inside the pinned TopoLVM image. One thing is changed:
+the controller's image is the release's own, pinned by digest (the
+v8.6.0 files still name v8.5.0).
+
+- RKE2 ships both itself (`rke2-snapshot-controller`): apply this
+  manifest on k3s only, or turn RKE2's off first. Two controllers must
+  not run in one cluster.
+- TopoLVM's `snapshots` feature and the Hetzner CSI driver's snapshots
+  both need it. The Hetzner chart always runs without a snapshotter
+  sidecar: it has none in chart 2.25.0.
+- `lib.snapshot-controller.crds` names the three CRDs to wait for.
+- No `lib.versions.componentSupport` row: upstream publishes no
+  per-release Kubernetes list for it that this repo could copy.
+
 ## hcloud-cloud-controller-manager
 
 Profile (`pkgs/hcloud-ccm/values.nix`), keys of chart 1.39.3:
@@ -152,7 +267,7 @@ Profile (`pkgs/hcloud-ccm/values.nix`), keys of chart 1.39.3:
 | Value | Why |
 |---|---|
 | `networking.enabled: true` | Hetzner private networks: InternalIP from the network, one route per node's pod CIDR. The chart then sets `hostNetwork: true`, `--allocate-node-cidrs=true` and `--cluster-cidr` |
-| `args.controllers: "*,-service-lb-controller"`, `HCLOUD_LOAD_BALANCERS_ENABLED=false` | cloud-node, cloud-node-lifecycle and node-route run; the Service controller does not. No Hetzner Load Balancer is ever created |
+| `args.controllers: "cloud-node-controller,cloud-node-lifecycle-controller,node-route-controller"`, `HCLOUD_LOAD_BALANCERS_ENABLED=false` | an allow-list of exactly these three (`lib.hcloud-ccm.controllers`): the Service controller does not run, and a controller upstream adds later does not start by itself. No Hetzner Load Balancer is ever created. `checks.hcloud-ccm-contract-<v>` pins the rendered flag |
 | `HCLOUD_NETWORK_ROUTES_ENABLED=true` | stated, so upstream's default never decides it |
 | `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` | the API server by an address that answers before the CNI runs. Without it the controller and the CNI wait for each other: nodes stay tainted `uninitialized` until the controller sees them |
 | `additionalTolerations: [{operator: Exists}]` | it starts on nodes that are not ready and not initialised |
@@ -209,7 +324,9 @@ cloud controller manager's). `lib.hcloud-csi.provisioner` is
    each real hash from the error.
 6. `nix run .#update-manifests`, read `git diff manifests/`, then
    `check`.
-7. TopoLVM only: set `version` in `pkgs/lvmd/package.nix` to the chart's
+7. TopoLVM only: move `pkgs/snapshot-controller` to the
+   `EXTERNAL_SNAPSHOTTER_VERSION` of the new TopoLVM tag's `versions.mk`
+   (file hashes with `nix store prefetch-file`), and set `version` in `pkgs/lvmd/package.nix` to the chart's
    app version, with a fake `hash` and `vendorHash`, and build `.#lvmd`
    twice to read them. `checks.lvmd-version` fails until both match.
 8. Drop the old release file once no consumer stages from it.

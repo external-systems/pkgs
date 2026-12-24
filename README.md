@@ -107,12 +107,15 @@ versions come from each tag's own `scripts/version.sh`.
 
 Support window (D34): `lib.versions.componentSupport` lists the
 Kubernetes minors each pinned component supports (from its upstream
-matrix), `lib.versions.supportedMinors` the packaged minors every component
-lists, and `lib.versions.defaultMinor` the newest of them. pkgs packages
-every distro minor; the consumer refuses an unlisted one (clanServices
-does, at eval). Today Cilium 1.20 lists 1.33 to 1.36 and TopoLVM 0.43 lists
-1.34 to 1.36 (the two Hetzner components list 1.34 to 1.37), so 1.37 is
-packaged but not supported, and the default minor is 1.36.
+matrix), `lib.versions.supportedMinors` the packaged minors every
+always-on component lists (`lib.versions.alwaysOnComponents`: Cilium),
+and `lib.versions.defaultMinor` the newest of them. pkgs packages every
+distro minor; the consumer refuses an unlisted one (clanServices does, at
+eval). Today Cilium 1.20 lists 1.33 to 1.36, so 1.37 is packaged but not
+supported, and the default minor is 1.36. The optional components
+(TopoLVM 1.34 to 1.36, the two Hetzner ones 1.34 to 1.37) never narrow
+that list: `lib.versions.supports "<component>" "<minor>"` answers for a
+cluster that enables one.
 
 ## Committed manifests (SPEC D26 layer 1)
 
@@ -144,7 +147,7 @@ private keys and every render is identical. The consumer supplies the four
 
 ## Storage and Hetzner Cloud components
 
-Three optional cluster parts, each built like Cilium: a pinned chart, a
+Four optional cluster parts, each built like Cilium: a pinned chart, a
 profile, a committed manifest, digest-pinned airgap images for amd64 and
 arm64, and the freshness and airgap-completeness checks. The consumer
 decides per cluster whether to apply them. Profiles, placeholders, what
@@ -153,9 +156,10 @@ the consumer supplies and how to bump each:
 
 | Component | Artifacts |
 |---|---|
-| TopoLVM chart 17.4.0 (app 0.43.0) | `manifests/topolvm/17.4.0.yaml`: lvmd on the host (`lvmd.managed: false`, the node plugin on the host socket `/run/topolvm/lvmd.sock`), storage capacity tracking, no scheduler extender, no pod webhook and so no cert-manager, no snapshot sidecar, one controller replica, the `LogicalVolume` CRD included. `image-topolvm-topolvm`, `topolvm-airgap-images`. `lib.topolvm` |
+| TopoLVM chart 17.4.0 (app 0.43.0) | `manifests/topolvm/17.4.0[-scheduler][-snapshots].yaml`, four variants: lvmd on the host (`lvmd.managed: false`, the node plugin on the host socket `/run/topolvm/lvmd.sock`), storage capacity tracking, never cert-manager, one controller replica, the `LogicalVolume` CRD included. Feature `scheduler`: topolvm-scheduler and the pod webhook with the consumer's TLS. Feature `snapshots`: the csi-snapshotter sidecar. `lib.topolvm.render { scheduler ? false; snapshots ? false; webhookCABundle; }` picks the variant. `image-topolvm-topolvm`, `topolvm-airgap-images`. `lib.topolvm` |
+| Snapshot controller, external-snapshotter 8.6.0 | `manifests/snapshot-controller/8.6.0.yaml`: the VolumeSnapshot CRDs and the snapshot controller, upstream's files with the image pinned (k3s needs it for snapshots; RKE2 ships its own). `image-snapshot-controller-controller`. `lib.snapshot-controller` |
 | `lvmd` 0.43.0 | `packages.<system>.lvmd`, `pkgs.lvmd` (`overlays.kubernetes`): TopoLVM's lvmd alone, for the host's systemd unit (the consumer's). `checks.lvmd-version` holds it to the chart's app version |
-| hcloud-cloud-controller-manager 1.39.3 | `manifests/hcloud-ccm/1.39.3.yaml`: private networks on, the node, node-lifecycle and route controllers, no Service controller (no load balancers), host network, every taint tolerated, the API server named. `image-hcloud-ccm-controller`, `hcloud-ccm-airgap-images`. `lib.hcloud-ccm` |
+| hcloud-cloud-controller-manager 1.39.3 | `manifests/hcloud-ccm/1.39.3.yaml`: private networks on, an allow-list of the node, node-lifecycle and route controllers (no Service controller, no load balancers; `checks.hcloud-ccm-contract-<version>`), host network, every taint tolerated, the API server named. `image-hcloud-ccm-controller`, `hcloud-ccm-airgap-images`. `lib.hcloud-ccm` |
 | hcloud-csi-driver 2.25.0 | `manifests/hcloud-csi/2.25.0.yaml`: the chart's defaults, the class `hcloud-volumes` not the default class, metrics on. `image-hcloud-csi-<driver, attacher, resizer, provisioner, livenessprobe, node-driver-registrar>`, `hcloud-csi-airgap-images`. `lib.hcloud-csi` |
 
 Per-cluster facts (the pod range, the Hetzner network, the API server

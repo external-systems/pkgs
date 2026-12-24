@@ -12,8 +12,8 @@ the shared pieces every external-systems repo builds on.
 
 - **Packages, overlays, `lib`**: see the repository README for the version
   matrix, committed manifests and update apps.
-- **Kubernetes artifacts**: TopoLVM with lvmd on the host, Hetzner's
-  cloud controller manager and CSI driver, each as a pinned chart, a
+- **Kubernetes artifacts**: TopoLVM with lvmd on the host, the snapshot
+  controller, Hetzner's cloud controller manager and CSI driver, each as a pinned chart, a
   committed manifest and airgap images. See
   [Kubernetes artifacts](kubernetes-artifacts.md).
 - **Org flake standard**: the flake modules, devenv shell and template every
