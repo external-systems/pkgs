@@ -36,8 +36,8 @@
         arm64 = "sha256-4LMs8HGUcmrUC6Bf14fmtfG4FcefrF9Oj/MegBkLO2A=";
       };
     }
-    # not in the manifest as a container: the controller starts it for a
-    # challenge over HTTP
+    # an argument of the controller, which starts it for a challenge
+    # over HTTP
     {
       name = "acmesolver";
       repo = "quay.io/jetstack/cert-manager-acmesolver";
