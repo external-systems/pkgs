@@ -14,6 +14,7 @@ evaluation builds nothing.
 | hcloud-csi-driver | 2.25.0 | 1.34 to 1.37 | `kube-system` | `lib.hcloud-csi` |
 | lvmd (package) | 0.43.0 | | the host | `packages.lvmd` |
 | Snapshot controller and CRDs | external-snapshotter 8.6.0 | no row | `kube-system` | `lib.snapshot-controller` |
+| cert-manager, with its CRDs and the Gateway API on (tests and demos; production installs it by GitOps) | 1.22.0 | no row | `cert-manager` | `lib.cert-manager` |
 
 Cilium is described in the repository README. This page covers the
 others. They are optional parts of a cluster: pkgs ships them, the
@@ -30,7 +31,7 @@ consumer decides per cluster whether to apply them.
 | The wiring, one file for all | `flake-parts/components/_chart-component.nix` |
 
 Outputs, for `<name>` in `topolvm`, `hcloud-ccm`, `hcloud-csi`,
-`snapshot-controller`. The
+`snapshot-controller`, `cert-manager`. The
 suffix `<v>` is the chart version with underscores (`17_4_0`); the name
 without a suffix is the default release.
 

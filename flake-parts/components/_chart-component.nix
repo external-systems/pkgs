@@ -240,8 +240,12 @@ in {
           # Every image reference in the committed manifest must be
           # digest-pinned and in the pinned airgap set, and the reverse.
           "${name}${dash tag}-airgap-completeness-${s}" = pkgs.runCommand "${name}${dash tag}-airgap-completeness-${s}" {} ''
-            grep -oE '^[[:space:]-]*image:[[:space:]]*"?[^"[:space:]]+' ${file} \
-              | sed -E 's/^[[:space:]-]*image:[[:space:]]*"?//' | sort -u > manifest-images
+            # a controller may take an image it starts itself as an argument
+            {
+              grep -oE '^[[:space:]-]*image:[[:space:]]*"?[^"[:space:]]+' ${file} \
+                | sed -E 's/^[[:space:]-]*image:[[:space:]]*"?//'
+              grep -oE -- '--[a-z0-9-]+-image=[^"[:space:]]+' ${file} | sed 's/^[^=]*=//' || true
+            } | sort -u > manifest-images
             if grep -v '@sha256:' manifest-images; then
               echo "the committed manifest of ${label} references images without a digest (above)" >&2
               exit 1
