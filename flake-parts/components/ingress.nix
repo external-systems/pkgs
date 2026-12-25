@@ -60,6 +60,14 @@
           touch $out
         '';
 
+      # The engine takes every rule and its data, offline, and a scan of
+      # Traefik's log raises an alert.
+      crowdsec-rules = pkgs.runCommand "crowdsec-rules-check" {
+        nativeBuildInputs = [pkgs.crowdsec];
+        rules = self'.packages.crowdsec-rules;
+        patterns = "${pkgs.crowdsec}/share/crowdsec/config/patterns";
+      } (builtins.readFile ../../pkgs/crowdsec-rules/check.sh);
+
       # Traefik loads the plugin from the package, offline, and routes
       # through it.
       traefik-plugin-crowdsec-bouncer =

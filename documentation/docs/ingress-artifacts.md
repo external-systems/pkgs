@@ -8,6 +8,7 @@ its firewall. pkgs pins these; it ships no module.
 |---|---|---|
 | Traefik | 3.8.3 | `pkgs.traefik` (`overlays.ingress`, in `overlays.default`), `packages.<system>.traefik` |
 | The CrowdSec bouncer plugin for Traefik | 1.8.5 | `pkgs.traefik-plugin-crowdsec-bouncer` |
+| CrowdSec's rules for Traefik, with their data files | a snapshot of 2026-12-25 | `pkgs.crowdsec-rules` |
 | CrowdSec, its firewall bouncer, Jool (module and CLI) | the pinned nixpkgs' | `pkgs.crowdsec`, `pkgs.crowdsec-firewall-bouncer`, `linuxPackages.jool`, `pkgs.jool-cli`: no override |
 | Gateway API CRDs, standard channel | 1.7.1 | `lib.gateway-api.manifest`, `manifests/gateway-api/1.7.1.yaml` |
 | Traefik's CRDs | 3.8.3 | `lib.traefik-crds.manifest`, `manifests/traefik-crds/3.8.3.yaml` |
@@ -39,6 +40,24 @@ experimental.localPlugins.crowdsec.moduleName =
 with the plugin loaded and sends a request through it, with the bouncer
 itself off (`enabled: false`). It proves that the plugin loads, not that
 a ban works: that is a clanServices suite.
+
+## CrowdSec's rules
+
+`cscli hub update` and `cscli collections install` download the rules,
+and nixpkgs' module does so at every start: an engine that starts
+without the network has none. `pkgs.crowdsec-rules` holds the hub's
+Traefik collection, every parser, scenario and context it names, and the
+lists they read, each from a pinned commit:
+
+| Path | Use |
+|---|---|
+| `config/` | `parsers/<stage>/`, `scenarios/`, `contexts/`: link them into the engine's configuration directory |
+| `data/` | link the files into the engine's `data_dir`, which it also writes to |
+
+They are local items to CrowdSec, so the hub index may be `{}`. The
+build fails when a rule reads data from a place that is not pinned.
+`checks.crowdsec-rules` starts the engine on them in the sandbox and
+replays a scan. New rules arrive by a bump here and a deploy.
 
 ## CRDs
 
@@ -75,5 +94,6 @@ a network wider than a /8.
 2. Gateway API: the version the Traefik release supports; a release file
    in `pkgs/gateway-api/releases/` and `default`.
 3. The plugin: `version` and `hash`.
+   The CrowdSec rules: both `rev` and `hash` pairs together, and the date.
 4. `git add -A`, `nix run .#update-manifests`, read `git diff manifests/`,
    then `check`.
