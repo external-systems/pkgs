@@ -78,6 +78,7 @@ in {
     ];
     llm-agents = llmAgents;
     ifstate = import ../overlays/ifstate.nix;
+    ingress = import ../overlays/ingress.nix;
     kubernetes = import ../overlays/kubernetes.nix;
     odoo = import ../overlays/odoo.nix;
     python-apps = pythonApps;

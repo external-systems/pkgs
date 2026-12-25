@@ -49,7 +49,7 @@ inputs.org-pkgs.url = "github:external-systems/pkgs/<immutable-rev>";
   `nix build github:external-systems/pkgs#rke2`
 - **Overlays** — `overlays.default` composes the Kubernetes, IfState,
   tools, Odoo, VS Code extension and third-party overlays; `overlays.kubernetes`,
-  `overlays.ifstate`, `overlays.tools`, `overlays.odoo`, `overlays.python-apps`,
+  `overlays.ifstate`, `overlays.ingress`, `overlays.tools`, `overlays.odoo`, `overlays.python-apps`,
   `overlays.vscode-extensions`
   (nix-community/nix-vscode-extensions) and `overlays.third-party`
   (`zen-browser` and `moscripts`, taken from their own flakes; with
@@ -192,6 +192,15 @@ manifests; `lib.hcloud-ccm.render { clusterCIDR; network; apiServerHost; }`
 and `lib.hcloud-csi.render {}` return the text with them replaced, with
 no build. `checks.<name>-placeholders-<version>` keeps the sentinels and
 the declared placeholders equal.
+
+## Ingress artifacts
+
+For clanServices' planned `ingress` service: Traefik 3.8.3 and the
+CrowdSec bouncer plugin (`overlays.ingress`), the Gateway API 1.7.1 and
+Traefik CRDs as committed manifests (`lib.gateway-api`,
+`lib.traefik-crds`), and Cloudflare's published ranges
+(`lib.ipSets.cloudflare`, `nix run .#update-ip-sets`):
+[documentation/docs/ingress-artifacts.md](documentation/docs/ingress-artifacts.md).
 
 ## Images and airgap
 

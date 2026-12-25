@@ -16,6 +16,9 @@ the shared pieces every external-systems repo builds on.
   controller, Hetzner's cloud controller manager and CSI driver, each as a pinned chart, a
   committed manifest and airgap images. See
   [Kubernetes artifacts](kubernetes-artifacts.md).
+- **Ingress artifacts**: Traefik and its CrowdSec plugin for entry
+  machines, the Gateway API and Traefik CRDs, the CDN's ranges. See
+  [Ingress artifacts](ingress-artifacts.md).
 - **Org flake standard**: the flake modules, devenv shell and template every
   repo uses. See [Org flake standard](flake-standard.md).
 - **CI**: checks run locally (the `pre-push` hook and `push`); the
