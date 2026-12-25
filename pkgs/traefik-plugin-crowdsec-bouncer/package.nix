@@ -6,6 +6,7 @@
 {
   lib,
   fetchFromGitHub,
+  go,
   stdenvNoCC,
 }:
 stdenvNoCC.mkDerivation (finalAttrs: {
@@ -19,8 +20,21 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     hash = "sha256-aBviQIkPVn1jL4Un16xxcfGml6Da/3FAaBOlNJTsZBU=";
   };
 
+  # An IPv6 client has a whole /64. The plugin compares single addresses;
+  # this makes a decision for a /64's first address count for all of it,
+  # which is how clanServices' engine bans.
+  patches = [./ipv6-network.patch];
+
   dontConfigure = true;
   dontBuild = true;
+
+  nativeCheckInputs = [go];
+  doCheck = true;
+  checkPhase = ''
+    runHook preCheck
+    CGO_ENABLED=0 HOME=$TMPDIR GOFLAGS=-mod=vendor go test ./pkg/ip ./pkg/cache .
+    runHook postCheck
+  '';
 
   installPhase = ''
     runHook preInstall

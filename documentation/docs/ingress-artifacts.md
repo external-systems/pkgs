@@ -41,6 +41,11 @@ with the plugin loaded and sends a request through it, with the bouncer
 itself off (`enabled: false`). It proves that the plugin loads, not that
 a ban works: that is a clanServices suite.
 
+One patch (`ipv6-network.patch`): the plugin compares single addresses,
+and an IPv6 client has a whole /64. A decision for the first address of
+a /64 counts for every address in it. The plugin's own Go tests run in
+the build.
+
 ## CrowdSec's rules
 
 `cscli hub update` and `cscli collections install` download the rules,

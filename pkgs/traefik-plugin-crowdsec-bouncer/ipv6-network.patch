@@ -1,0 +1,58 @@
+diff -ruN a/bouncer.go b/bouncer.go
+--- a/bouncer.go	2026-12-25 14:19:27.397812210 -0600
++++ b/bouncer.go	2026-12-25 14:19:27.437558942 -0600
+@@ -389,6 +389,14 @@
+ 	// TODO This should be simplified
+ 	if bouncer.crowdsecMode != configuration.NoneMode {
+ 		value, cacheErr := bouncer.cacheClient.Get(remoteIP)
++		if cacheErr != nil && cacheErr.Error() == cache.CacheMiss {
++			// A decision for the first address of an IPv6 /64 is for all of it.
++			if network := ip.Network64(remoteIP); network != "" {
++				if networkValue, networkErr := bouncer.cacheClient.Get(network); networkErr == nil {
++					value, cacheErr = networkValue, nil
++				}
++			}
++		}
+ 		if cacheErr != nil {
+ 			cacheErrString := cacheErr.Error()
+ 			bouncer.log.Debug(fmt.Sprintf("ServeHTTP:Get ip:%s isBanned:false %s", remoteIP, cacheErrString))
+diff -ruN a/pkg/ip/ip.go b/pkg/ip/ip.go
+--- a/pkg/ip/ip.go	2026-12-25 14:19:27.408043718 -0600
++++ b/pkg/ip/ip.go	2026-12-25 14:19:27.439695330 -0600
+@@ -183,6 +183,15 @@
+ 	return parsed.String()
+ }
+ 
++// Network64 returns the first address of the /64 an IPv6 address is in, or "" when addr is no IPv6 address.
++func Network64(addr string) string {
++	parsed := net.ParseIP(addr)
++	if parsed == nil || parsed.To4() != nil {
++		return ""
++	}
++	return parsed.Mask(net.CIDRMask(64, 128)).String()
++}
++
+ func canonicalOrRaw(addr string) string {
+ 	if canonical := Canonical(addr); canonical != "" {
+ 		return canonical
+diff -ruN a/pkg/ip/network64_test.go b/pkg/ip/network64_test.go
+--- a/pkg/ip/network64_test.go	1969-12-31 18:00:00.000000000 -0600
++++ b/pkg/ip/network64_test.go	2026-12-25 14:19:27.439961161 -0600
+@@ -0,0 +1,17 @@
++package ip
++
++import "testing"
++
++func TestNetwork64(t *testing.T) {
++	for addr, want := range map[string]string{
++		"2001:db8:1:2:3:4:5:6": "2001:db8:1:2::",
++		"2001:db8:1:2::":       "2001:db8:1:2::",
++		"198.51.100.7":         "",
++		"::ffff:198.51.100.7":  "",
++		"nobody":               "",
++	} {
++		if got := Network64(addr); got != want {
++			t.Errorf("Network64(%q) = %q, want %q", addr, got, want)
++		}
++	}
++}
