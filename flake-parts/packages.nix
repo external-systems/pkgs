@@ -34,6 +34,7 @@
           dhcpcd
           dhcpcd_latest
           lvmd
+          crowdsec-rules
           traefik
           traefik-plugin-crowdsec-bouncer
           rke2
