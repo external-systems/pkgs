@@ -21,6 +21,7 @@
 # The unsuffixed packages and lib.<name>.{manifest,imagePackageNames,
 # airgapPackageName,render} mean the default release. The committed files
 # are manifests/<name>/<version>.yaml (`nix run .#update-manifests`).
+# A release with `images = []` (CRDs: _crds.nix) has no airgap outputs.
 #
 # Features: a part of the chart one cluster wants and another does not
 # (`features = ["scheduler" "snapshots"]`). Helm changes lines inside
@@ -135,6 +136,8 @@
       # the plain variant (no feature on)
       manifest = committed version "";
       imagePackageNames = imagePackageNamesOf version;
+    }
+    // lib.optionalAttrs (releases.${version}.images != []) {
       airgapPackageName = "${name}-airgap-images-${suffix version}";
     }
     // lib.optionalAttrs (hasPlaceholders || features != []) {render = renderOf version;};
@@ -232,6 +235,8 @@ in {
             committed = file;
             rendered = renderedOf variant.flags;
           };
+        }
+        // lib.optionalAttrs (release.images != []) {
           # Every image reference in the committed manifest must be
           # digest-pinned and in the pinned airgap set, and the reverse.
           "${name}${dash tag}-airgap-completeness-${s}" = pkgs.runCommand "${name}${dash tag}-airgap-completeness-${s}" {} ''
@@ -301,7 +306,7 @@ in {
         };
     in {
       packages =
-        {
+        lib.optionalAttrs (release.images != []) {
           "${name}-airgap-images-${s}" = pkgs.runCommand "${name}-airgap-images-${s}" {} ''
             mkdir -p $out
             ${builtins.concatStringsSep "\n" (map (img: "ln -s ${imageTarballs."image-${name}-${img.name}-${s}"} $out/${name}-${img.name}-${img.tag}.tar") release.images)}
@@ -322,7 +327,7 @@ in {
     # The unsuffixed outputs alias the default release.
     packages =
       merged.packages
-      // {
+      // lib.optionalAttrs (releases.${versions.default}.images != []) {
         "${name}-airgap-images" = merged.packages."${name}-airgap-images-${defaultSuffix}";
       }
       // builtins.listToAttrs (map (variant: lib.nameValuePair "manifest-${name}${dash variant.tag}" merged.packages."manifest-${name}${dash variant.tag}-${defaultSuffix}") variants)
