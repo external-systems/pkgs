@@ -37,9 +37,9 @@ experimental.localPlugins.crowdsec.moduleName =
 ```
 
 `checks.traefik-plugin-crowdsec-bouncer` starts Traefik in the sandbox
-with the plugin loaded and sends a request through it, with the bouncer
-itself off (`enabled: false`). It proves that the plugin loads, not that
-a ban works: that is a clanServices suite.
+with the plugin and a stand-in Local API, and asks as banned and other
+clients. Traefik interprets the source: a change that compiled Go takes
+may still panic there, so this check decides, not the Go tests.
 
 One patch (`ipv6-network.patch`): the plugin compares single addresses,
 and an IPv6 client has a whole /64. A decision for the first address of

@@ -1,18 +1,21 @@
 diff -ruN a/bouncer.go b/bouncer.go
 --- a/bouncer.go	2026-12-25 14:19:27.397812210 -0600
-+++ b/bouncer.go	2026-12-25 14:19:27.437558942 -0600
-@@ -389,6 +389,14 @@
++++ b/bouncer.go	2026-12-25 14:31:07.831087727 -0600
+@@ -388,7 +388,16 @@
+ 
  	// TODO This should be simplified
  	if bouncer.crowdsecMode != configuration.NoneMode {
- 		value, cacheErr := bouncer.cacheClient.Get(remoteIP)
-+		if cacheErr != nil && cacheErr.Error() == cache.CacheMiss {
-+			// A decision for the first address of an IPv6 /64 is for all of it.
-+			if network := ip.Network64(remoteIP); network != "" {
-+				if networkValue, networkErr := bouncer.cacheClient.Get(network); networkErr == nil {
-+					value, cacheErr = networkValue, nil
-+				}
+-		value, cacheErr := bouncer.cacheClient.Get(remoteIP)
++		// A decision for the first address of an IPv6 /64 is for all of it.
++		key := remoteIP
++		if network := ip.Network64(remoteIP); network != "" {
++			_, addressErr := bouncer.cacheClient.Get(remoteIP)
++			_, networkErr := bouncer.cacheClient.Get(network)
++			if addressErr != nil && networkErr == nil {
++				key = network
 +			}
 +		}
++		value, cacheErr := bouncer.cacheClient.Get(key)
  		if cacheErr != nil {
  			cacheErrString := cacheErr.Error()
  			bouncer.log.Debug(fmt.Sprintf("ServeHTTP:Get ip:%s isBanned:false %s", remoteIP, cacheErrString))

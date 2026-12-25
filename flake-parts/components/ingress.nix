@@ -68,42 +68,15 @@
         patterns = "${pkgs.crowdsec}/share/crowdsec/config/patterns";
       } (builtins.readFile ../../pkgs/crowdsec-rules/check.sh);
 
-      # Traefik loads the plugin from the package, offline, and routes
-      # through it.
+      # Traefik loads the plugin from the package, offline, and its bans act.
+      # Traefik interprets the source, so the Go tests of the package say
+      # little: what compiled Go takes can panic there.
       traefik-plugin-crowdsec-bouncer =
         pkgs.runCommand "traefik-plugin-crowdsec-bouncer-check" {
-          nativeBuildInputs = [self'.packages.traefik pkgs.curl];
+          nativeBuildInputs = [self'.packages.traefik pkgs.curl pkgs.python3];
           plugin = self'.packages.traefik-plugin-crowdsec-bouncer;
-        } ''
-          cat > dynamic.yaml <<'YAML'
-          http:
-            routers:
-              all: {rule: "PathPrefix(`/`)", middlewares: [bouncer], service: ping@internal}
-            middlewares:
-              bouncer:
-                plugin:
-                  bouncer: {enabled: false, crowdsecLapiKey: not-a-key}
-          YAML
-          cat > static.yaml <<YAML
-          entryPoints: {web: {address: "127.0.0.1:18080"}}
-          ping: {manualRouting: true}
-          providers: {file: {filename: $PWD/dynamic.yaml}}
-          experimental: {localPlugins: {bouncer: {moduleName: ${self'.packages.traefik-plugin-crowdsec-bouncer.moduleName}}}}
-          global: {checkNewVersion: false, sendAnonymousUsage: false}
-          YAML
-          config=$PWD/static.yaml log=$PWD/log
-          (cd "$plugin" && exec traefik --configFile="$config") > "$log" 2>&1 &
-          for _ in $(seq 30); do
-            if [ "$(curl --silent --max-time 2 http://127.0.0.1:18080/ || true)" = OK ]; then
-              kill %1
-              touch $out
-              exit 0
-            fi
-            sleep 1
-          done
-          cat "$log" >&2
-          exit 1
-        '';
+          inherit (self'.packages.traefik-plugin-crowdsec-bouncer) moduleName;
+        } (builtins.readFile ../../pkgs/traefik-plugin-crowdsec-bouncer/check.sh);
     };
   };
 }
