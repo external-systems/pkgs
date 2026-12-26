@@ -24,6 +24,16 @@ cannot be read). Drop `pkgs/traefik` when the pinned nixpkgs has 3.8.3 or
 newer, and keep the CRDs at the same version: `checks.traefik-version`
 compares them.
 
+One patch of ours, `pkgs/traefik/secret-namespaces.patch`. Traefik reads
+Secrets in every namespace it watches routes in, so serving routes of the
+whole cluster takes a token that reads every Secret. The patch adds
+`secretNamespaces` to the providers `kubernetesCRD` and
+`kubernetesGateway`: the only namespaces Secrets are read from. Unset,
+Traefik is upstream's. A route that names a Secret elsewhere is served
+without it, and the log says so. `checks.traefik-secret-namespaces` runs the
+providers' Go tests, and `vm-test traefik-secret-namespaces` a real API
+server with a token that may read one namespace's Secrets.
+
 ## The CrowdSec plugin
 
 Traefik interprets a plugin's Go source. As a local plugin it is read
@@ -95,6 +105,8 @@ a network wider than a /8.
 1. Traefik: `version`, `hash` and `vendorHash` in
    `pkgs/traefik/package.nix`; a release file in
    `pkgs/traefik-crds/releases/` and `default` in its `versions.nix`.
+   A patch that no longer applies fails the build: rework it, and run
+   `vm-test traefik-secret-namespaces`.
    Read the [migration guide](https://doc.traefik.io/traefik/migrate/v3/).
 2. Gateway API: the version the Traefik release supports; a release file
    in `pkgs/gateway-api/releases/` and `default`.

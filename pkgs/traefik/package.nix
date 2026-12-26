@@ -4,7 +4,7 @@
   fetchzip,
   traefik,
 }:
-traefik.overrideAttrs (finalAttrs: _: {
+traefik.overrideAttrs (finalAttrs: old: {
   version = "3.8.3";
 
   src = fetchzip {
@@ -14,4 +14,9 @@ traefik.overrideAttrs (finalAttrs: _: {
   };
 
   vendorHash = "sha256-H62z7vDsK1rjZZvWZ0veXfQh+JJlzLM2FEXRxdX329g=";
+
+  # Routes of every namespace without the right to read every Secret: a
+  # setting upstream does not have. vm-tests/traefik-secret-namespaces.nix
+  # proves it, checks.traefik-secret-namespaces runs its Go tests.
+  patches = (old.patches or []) ++ [./secret-namespaces.patch];
 })

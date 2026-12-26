@@ -60,6 +60,20 @@
           touch $out
         '';
 
+      # The Go tests of the providers our patch changes, upstream's and ours.
+      traefik-secret-namespaces = self'.packages.traefik.overrideAttrs {
+        outputs = ["out"];
+        buildPhase = ''
+          runHook preBuild
+          go test ./pkg/provider/kubernetes/crd/ ./pkg/provider/kubernetes/gateway/
+          runHook postBuild
+        '';
+        doCheck = false;
+        installPhase = "touch $out";
+        postInstall = "";
+        doInstallCheck = false;
+      };
+
       # The engine takes every rule and its data, offline, and a scan of
       # Traefik's log raises an alert.
       crowdsec-rules = pkgs.runCommand "crowdsec-rules-check" {
