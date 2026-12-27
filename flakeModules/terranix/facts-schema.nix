@@ -64,6 +64,11 @@ in {
             default = null;
             description = "IPv6 default gateway where it is static (hcloud: link-local); null where the machine learns it (router advertisements).";
           };
+          serverId = mkOption {
+            type = types.nullOr (types.strMatching "[0-9]+");
+            default = null;
+            description = "The provider's id of the server (hcloud), for a service that moves a floating address to it at run time; null where the stack makes no server or the provider's module gives none.";
+          };
         };
       });
     };

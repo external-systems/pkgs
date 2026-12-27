@@ -312,7 +312,9 @@
       jq -e '.resource.cloudflare_dns_record | keys == ["fx-m0-a", "fx-m0-aaaa", "fx-w0-aaaa", "www-a", "www-aaaa"]' $f
       jq -e '.resource.cloudflare_dns_record["www-a"].name == "www.infra.example.org"' $f
       jq -e '.resource.hcloud_floating_ip.edge | .type == "ipv6" and (.lifecycle | has("prevent_destroy") | not)' $f
-      jq -e '.output.facts.value.machines["fx-w0"] | (has("ipv4") or has("providerId")) | not' $f
+      jq -e '.output.facts.value.machines["fx-w0"] | has("ipv4") | not' $f
+      # The one id in the facts: where floating-ip moves an address to.
+      jq -e '.output.facts.value.machines["fx-w0"].serverId == "''${hcloud_server.fx-w0.id}"' $f
       jq -e '.output.facts.value.machines | keys == ["fx-m0", "fx-w0"]' $f
       # The site's private network: one network, the servers' subnet,
       # an attachment per server and its address as a fact.
@@ -432,7 +434,7 @@
       jq -e '[.resource.aws_security_group.nodes.ingress[].description] == ["ICMP (PMTU)", "ICMPv6 (NDP, PMTU)", "SSH from the admins", "WireGuard"]' $w
       jq -e '.resource.aws_security_group.nodes.ingress[3] | .from_port == 10000 and .to_port == 29999' $w
       jq -e '.resource.aws_security_group["fx-a0"].ingress[0].from_port == 8443' $w
-      jq -e '.output.facts.value.machines["fx-a1"] | (has("ipv4") or has("ipv6Prefix")) | not' $w
+      jq -e '.output.facts.value.machines["fx-a1"] | (has("ipv4") or has("ipv6Prefix") or has("serverId")) | not' $w
       jq -e '.output.facts.value.machines["fx-a0"].location == "eu-west-3b"' $w
       jq -e '.output.facts.value.machines["fx-a1"].privateIpv4 == "''${aws_instance.fx-a1.private_ip}"' $w
       jq -e '.resource.aws_vpc.main.cidr_block == "172.21.0.0/16"' $w

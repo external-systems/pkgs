@@ -589,6 +589,11 @@ in {
               then ref "hcloud_server_network.${name}" "ip"
               else null;
             gateway6 = "fe80::1";
+            # a resize keeps it, a new server has a new one
+            serverId =
+              if servers ? ${name}
+              then ref "hcloud_server.${name}" "id"
+              else null;
           })
           addressed;
 
