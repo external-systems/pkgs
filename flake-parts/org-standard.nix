@@ -129,6 +129,31 @@
       })
       .configuration
       .drvPath;
+    # Records alone: no fleet, no machine, no `enable`.
+    recordsOf = name:
+      tl.mkStack {
+        inherit pkgs;
+        name = "names";
+        module.infra.dns.cloudflare.records = {
+          vpn-a = {
+            zone = "example.org";
+            inherit name;
+            type = "A";
+            content = "192.0.2.10";
+          };
+          www = {
+            zone = "example.net";
+            name = "example.net";
+            type = "AAAA";
+            content = "2001:db8::10";
+            proxied = true;
+          };
+        };
+        state = localState;
+        envSchemaDir = "infra";
+      };
+    recordsStack = recordsOf "vpn.example.org";
+    recordOutside = builtins.tryEval (recordsOf "vpn.badexample.org").configuration.drvPath;
     # deleteProtection on a test stack, and a machine that joins a
     # firewall its stack lacks, fail with the module's message.
     evalStatic = name: test: fleet': module:
@@ -307,6 +332,17 @@
       jq -e '.cli == ["flarectl", "hcloud"] and .dependsOn == [] and .imageArchs == ["x86_64", "aarch64"]' ${fleetStack.wrapper}/share/terranix/settings.json
       grep -q "hcloud) exec /nix/store/.*-hcloud-.*/bin/hcloud \"\$@\"" ${fleetStack.cli}
       grep -q "flarectl) exec /nix/store/.*/bin/env CF_API_TOKEN=" ${fleetStack.cli}
+
+      # Free records: their zones are read, a proxied one has the
+      # automatic TTL, and a name outside its zone is refused.
+      n=${recordsStack.configuration}
+      jq -e '.resource.cloudflare_dns_record["vpn-a"] | .name == "vpn.example.org" and .content == "192.0.2.10" and .proxied == false and .ttl == 300 and .zone_id == "''${data.cloudflare_zone.records-example-org.zone_id}"' $n
+      jq -e '.resource.cloudflare_dns_record.www | .proxied == true and .ttl == 1' $n
+      jq -e '.data.cloudflare_zone | keys == ["records-example-net", "records-example-org"]' $n
+      jq -e '(.resource | keys) == ["cloudflare_dns_record"]' $n
+      grep -q 'vpn' ${recordsStack.teardownChecks}
+      test ${lib.boolToString recordOutside.success} = false
+      ls ${recordsStack.validate} >/dev/null
 
       # Two lifecycles: the address stack keeps protected primary IPs,
       # their names and the facts; it has no server, key or firewall.
