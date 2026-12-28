@@ -121,7 +121,7 @@ in {
       # The clone stays on main; each PR branch gets its own worktree.
       worktree = {
         exec = builtins.readFile ./worktree.sh;
-        description = "One worktree per PR branch: worktree new BRANCH | list | prune";
+        description = "One worktree per PR branch: worktree new BRANCH | list | prune; worktree sync: every clone to origin/main";
       };
     };
 
