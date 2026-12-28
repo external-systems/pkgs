@@ -262,7 +262,7 @@ in {
         the new key second and deploy every machine, then put it first
         and drop the old one. The private halves live in 1Password,
         served by its SSH agent. Keep the files in keys/
-        (org-pkgs/devenv/clan copies keys/*.pub where ssh accepts them).
+        (clanServices/devenv/clan copies keys/*.pub where ssh accepts them).
       '';
     };
 
