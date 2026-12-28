@@ -232,7 +232,8 @@ infra.stacks.clan-test.teardownChecks = pkgs: {
 `infra.secrets.<environment>` declares the 1Password items an
 environment's tooling reads (account, vault, items by kind); the
 owner's `op-bootstrap <environment>` makes the missing ones and prints
-no secret. See [Clan repos](clan.md#1password-items-op-bootstrap).
+no secret. See
+[op-bootstrap](#1password-items-op-bootstrap).
 
 
 `infra/.env.schema` holds `op://` references only, in a 1Password vault
@@ -250,3 +251,30 @@ Agents may run `plan`, `facts`, `env-check`, `teardown-check`,
 the repo's `AGENTS.md` names: agents apply and destroy it, and always
 destroy it when its tests end. The flow: PR, plan, apply from the
 branch, commit `facts.json`, merge.
+
+## 1Password items: op-bootstrap
+
+A terranix repo declares the items each environment's `.env.schema`
+reads, and the owner makes the missing ones with one command:
+
+```nix
+infra.secrets.prod = {
+  account = "example.1password.com";
+  vault = "Hetzner";
+  items = {
+    tofu-state-passphrase.kind = "passphrase";
+    hetzner-storagebox.kind = "password";
+    clan-sops-age.kind = "age-key";
+    admin-cidrs = { kind = "prompt"; description = "Comma-separated CIDRs SSH is open to"; };
+    aws-s3-tfstate = { kind = "key-pair-prompt"; description = "The state IAM user's access key"; };
+  };
+};
+```
+
+```sh
+op-bootstrap prod
+```
+
+It prints no secret: generated values go through jq into `op item create`
+on stdin; typed secrets are read at a hidden prompt. Items that exist are
+left alone. Agents never run it (they never create items).

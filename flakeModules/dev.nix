@@ -10,7 +10,9 @@
 # repo with a dev partition (none today), dev/flake.lock's dev-nixpkgs.
 # devenv.lock's git-hooks (the org shell's hooks) must also match the
 # git-hooks that flake.lock resolves through org-pkgs (in pkgs, its own
-# input). checks.lock-sync fails when they drift; `sync-locks` (devenv
+# input). A clan repo's shell also comes from clanServices
+# (`clanServices/devenv/clan`): devenv.lock's clanServices must be the
+# one in flake.lock. checks.lock-sync fails when they drift; `sync-locks` (devenv
 # script, or nix run .#sync-locks) re-pins devenv.yaml (and
 # dev/flake.lock) to flake.lock.
 #
@@ -84,6 +86,12 @@
   devenvGitHooksRev = revOf devenvLock "git-hooks";
   gitHooksDrifted = hasGitHooks && devenvGitHooksRev != gitHooksRev;
 
+  # clanServices: a clan repo whose shell imports clanServices/devenv/clan.
+  servicesRev = revOf rootLock "clanServices";
+  devenvServicesRev = revOf devenvLock "clanServices";
+  hasServicesShell = rootInputs ? clanServices && hasDevenv && devenvLock.nodes.${devenvLock.root}.inputs ? clanServices;
+  servicesDrifted = hasServicesShell && devenvServicesRev != servicesRev;
+
   gitignoreFile = "${self}/.gitignore";
   gitignored = name:
     builtins.pathExists gitignoreFile
@@ -117,7 +125,7 @@ in {
 
     sync-locks = pkgs.writeShellApplication {
       name = "sync-locks";
-      runtimeInputs = [pkgs.git pkgs.gnused];
+      runtimeInputs = [pkgs.git pkgs.gnugrep pkgs.gnused];
       text =
         ''
           cd "$(git rev-parse --show-toplevel)"
@@ -130,10 +138,19 @@ in {
         ''
         + (
           if pkgsRev != null
-          then ''
-            sed -i -E 's#(url: github:external-systems/pkgs)[^[:space:]]*#\1/${pkgsRev}#' devenv.yaml
-            devenv update org-pkgs
-          ''
+          then
+            ''
+              sed -i -E 's#(url: github:external-systems/pkgs)[^[:space:]]*#\1/${pkgsRev}#' devenv.yaml
+              devenv update org-pkgs
+            ''
+            # Asked of devenv.yaml, not of the lock: the first run after the
+            # input is added has no lock entry yet.
+            + lib.optionalString (rootInputs ? clanServices) ''
+              if grep -qE 'url: github:external-systems/clanServices' devenv.yaml; then
+                sed -i -E 's#(url: github:external-systems/clanServices)[^[:space:]]*#\1/${servicesRev}#' devenv.yaml
+                devenv update clanServices
+              fi
+            ''
           else
             ''
               sed -i -E 's#(url: github:NixOS/nixpkgs)[^[:space:]]*#\1/${rootRev}#' devenv.yaml
@@ -159,7 +176,7 @@ in {
     checks =
       {
         lock-sync = pkgs.runCommand "lock-sync" {} (
-          if drifted == {} && !gitHooksDrifted
+          if drifted == {} && !gitHooksDrifted && !servicesDrifted
           then "touch $out"
           else
             lib.optionalString (drifted != {}) ''
@@ -169,6 +186,10 @@ in {
             + lib.optionalString gitHooksDrifted ''
               echo "git-hooks drifted from flake.lock (${gitHooksRev}):" >&2
               echo "  devenv.lock git-hooks = ${devenvGitHooksRev}" >&2
+            ''
+            + lib.optionalString servicesDrifted ''
+              echo "clanServices drifted from flake.lock (${servicesRev}):" >&2
+              echo "  devenv.lock clanServices = ${devenvServicesRev}" >&2
             ''
             + ''
               echo "Fix: sync-locks (devenv shell) or nix run .#sync-locks" >&2

@@ -14,7 +14,6 @@
         {"VM tests" = "vm-tests.md";}
         {Python = "python.md";}
         {Terranix = "terranix.md";}
-        {"Clan repos" = "clan.md";}
         {"Terranix design" = "terranix-design.md";}
         {"NixOS image for Hetzner Cloud" = "nixos-cloud-image.md";}
         {"Cilium profiles" = "cilium.md";}
