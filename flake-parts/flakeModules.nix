@@ -30,7 +30,8 @@ in {
       # validate checks, state backend + encryption, state-check.
       terranix = bind ../flakeModules/terranix.nix;
       # Clan repos (home, infra clans): packages.clan-cli at the repo's
-      # clan-core pin and checks.machine-<name> (org.clan.machineChecks).
+      # clan-core pin, checks.clan-core-pin (the clan-core clanServices
+      # tests) and checks.machine-<name> (org.clan.machineChecks).
       # Not in default: only clan repos import it.
       clan = ../flakeModules/clan.nix;
       # Infra clans: the clan inventory and machines from the fleet and
