@@ -58,6 +58,7 @@ inputs, so a repo declares neither. They add two small nodes to every
 | `docs-build` | `nix build .#documentation -o result-docs`; open `result-docs/index.html` from disk |
 | `devenv up` | live docs on :8981 and slides on :8982 |
 | `devenv test` | treefmt check and lock sync, no VMs |
+| `worktree sync [repo...]` | before reading another repo's clone: fast-forward every clone next to this one to `origin/main`, and name each one it could not (another branch, changes, diverged, no network). `check-consumers` runs it itself |
 | `sync-locks` | after `nix flake update org-pkgs` (or `clanServices`, in a clan repo): re-pin `devenv.lock` |
 | `vm-test` | NixOS VM tests: `--list`, `<name>`, `--all [--serial]` (side by side within `vmTests.parallel`), `--remote`, `--rebuild`, `--resume`, `--check`, `--driver`. Never in `checks` |
 | `gh-prefetch <source.drv>...` | a GitHub source a build cannot download (HTTP 429): fetched with the read-only token `github-public-read` (1Password, Private) over the API, added under the derivation's own hash. See below |

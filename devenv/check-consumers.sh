@@ -13,8 +13,10 @@
 #   2. With infra/<stack>/: the generated OpenTofu config of each stack,
 #      the repo's lock against this tree. "unchanged", or the diff: what
 #      the PR body must say the change does to that repo's stacks.
-# Nothing is written to a consumer: the override is for these commands
-# only. Exit 1 when a repo's check fails.
+# First each clone is fast-forwarded to origin/main (`worktree sync`): a
+# stale clone fails, or passes, for reasons its repo no longer has. One
+# that cannot be is checked as it is, with a warning. Nothing else is
+# written to a consumer: the override is for these commands only. Exit 1 when a repo's check fails.
 set -euo pipefail
 
 build=""
@@ -52,6 +54,9 @@ if [ ${#repos[@]} -eq 0 ]; then
     fi
   done
 fi
+
+worktree sync "${repos[@]}" ||
+  echo "check-consumers: WARNING: a clone above is not at origin/main; its result may be about old code" >&2
 
 config_of() {
   nix build --no-link --print-out-paths "$@" 2>/dev/null | tail -n 1
