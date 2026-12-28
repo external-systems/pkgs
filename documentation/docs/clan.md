@@ -5,7 +5,7 @@ only its own machines, intent and values.
 
 | Piece | Gives | Who imports it |
 |---|---|---|
-| `flakeModules.clan` | `packages.clan-cli` at the repo's own `clan-core` pin; `checks.machine-<name>` with `org.clan.machineChecks = true` | every clan repo |
+| `flakeModules.clan` | `packages.clan-cli` at the repo's own `clan-core` pin; `checks.machine-<name>` with `org.clan.machineChecks = true`; `checks.clan-core-pin` | every clan repo |
 | `flakeModules.infra-clan` | the clan from the fleet and facts: `clan.meta.name`, every machine with its tags and deploy address, the provider's NixOS module; brings `flakeModules.clan` | infra clans |
 | `nixosModules.hcloud-machine` | a Hetzner Cloud machine that booted the org image: the image's disk, boot and metadata module, flakes on | given by `infra-clan` to every `provider = "hcloud"` machine |
 | `org-pkgs/devenv/clan` | the `clan` and `deploy` scripts, the clan-cli build and completion, the admin key copies, `clan vars check` as part of `check` (and so of the `pre-push` hook) | every clan repo (`devenv.yaml`) |
@@ -54,10 +54,24 @@ the admin key without a lockout:
 2. Put the new key in the 1Password agent, list it first and drop the
    old one. Deploy every machine again.
 
-With a `clanServices` input, `checks.clan-core-pin` fails when the
-flake locks another clan-core than the one clanServices' own
-`flake.lock` holds: the two move in one PR. The join is published as
-`flake.lib.infra`.
+The join is published as `flake.lib.infra`.
+
+## The clan-core version
+
+clanServices holds the org's one clan-core pin, an exact revision in its
+`flake.nix`, because its VM suites are what prove a bump. This repo has
+no pin. A clan repo with clanServices follows it:
+
+```nix
+clan-core.follows = "clanServices/clan-core";
+clanServices.url = "github:external-systems/clanServices";
+```
+
+To bump clan-core: change the revision in clanServices, run the VM
+suites it affects, merge, then `nix flake update clanServices` in each
+clan repo. `checks.clan-core-pin` (`flakeModules.clan`) fails when a
+repo locks another clan-core than the one clanServices' own `flake.lock`
+holds.
 
 ## Admin keys and the 1Password agent
 
