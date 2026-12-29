@@ -13,6 +13,10 @@
 in {
   flake.nixosModules = {
     hcloud-image.imports = modules;
+    # Any configuration as an image of its own (an elastic worker, which
+    # nobody deploys to): `config.system.build.hcloudImage`. Give it with
+    # `extendModules`, so the machine's own system stays as it is.
+    hcloud-image-build.imports = modules ++ [(dir + "/image.nix")];
     # A clan machine on Hetzner Cloud that booted the org image: the
     # image's own module (its disk, boot loader and metadata, so the
     # system switches the running disk; never a disko layout) and flakes.
@@ -32,7 +36,7 @@ in {
     # that a machine's own configuration then replaces.
     nixos = inputs.nixpkgs.lib.nixosSystem {
       inherit system;
-      modules = modules ++ [(dir + "/image.nix")];
+      modules = [self.nixosModules.hcloud-image-build];
     };
     inherit (nixos) config;
     image = config.system.build.hcloudImage;
