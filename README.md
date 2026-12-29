@@ -49,7 +49,7 @@ inputs.org-pkgs.url = "github:external-systems/pkgs/<immutable-rev>";
   `nix build github:external-systems/pkgs#rke2`
 - **Overlays** — `overlays.default` composes the Kubernetes, IfState,
   tools, Odoo, VS Code extension and third-party overlays; `overlays.kubernetes`,
-  `overlays.ifstate`, `overlays.ingress`, `overlays.tools`, `overlays.odoo`, `overlays.python-apps`,
+  `overlays.ifstate`, `overlays.ingress`, `overlays.tailnet`, `overlays.tools`, `overlays.odoo`, `overlays.python-apps`,
   `overlays.vscode-extensions`
   (nix-community/nix-vscode-extensions) and `overlays.third-party`
   (`zen-browser` and `moscripts`, taken from their own flakes; with
@@ -201,6 +201,23 @@ Traefik CRDs as committed manifests (`lib.gateway-api`,
 `lib.traefik-crds`), and Cloudflare's published ranges
 (`lib.ipSets.cloudflare`, `nix run .#update-ip-sets`):
 [documentation/docs/ingress-artifacts.md](documentation/docs/ingress-artifacts.md).
+
+## Headscale 0.30
+
+`headscale_0_30` (`overlays.tailnet`) is the 0.30 beta, built with the Go
+release it needs. It stands beside nixpkgs' `headscale` and never replaces
+it: **0.30 migrates the database on its first start, and there is no way
+back but a backup.** A machine asks for it by importing
+`nixosModules.headscale_0_30`, Headscale's own NixOS module, which checks
+the configuration and the policy while the system builds.
+`lib.headscaleTestkit.{server,peer}` are its modules for VM tests
+(`vm-tests/headscale.nix` uses them).
+
+To bump it: `version`, `hash` and `vendorHash` in
+`pkgs/headscale_0_30/source.nix`, the files of `upstream/` beside it
+(copies of the release's `nix/`; `checks.headscale-upstream` compares
+them), then `nix build .#headscale_0_30` and
+`vm-test headscale`.
 
 ## Images and airgap
 

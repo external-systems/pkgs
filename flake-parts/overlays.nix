@@ -82,6 +82,7 @@ in {
     kubernetes = import ../overlays/kubernetes.nix;
     odoo = import ../overlays/odoo.nix;
     python-apps = pythonApps;
+    tailnet = import ../overlays/tailnet.nix;
     tools = import ../overlays/tools.nix;
     vscode-extensions = vscodeExtensions;
     third-party = thirdParty;
