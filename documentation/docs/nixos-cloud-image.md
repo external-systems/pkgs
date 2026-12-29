@@ -11,6 +11,7 @@ Source: `images/nixos-cloud/` (its README has the design choices).
 | `packages.<system>.nixos-image-hcloud` | the image: a directory with `nixos-hcloud.raw.zst` |
 | `packages.<system>.nixos-image-hcloud-upload` | uploads an image as a snapshot, prunes old ones |
 | `nixosModules.hcloud-image` | the disk layout, boot loader and first-boot access, for machines made from the image |
+| `nixosModules.hcloud-image-build` | any configuration as an image of its own: `config.system.build.hcloudImage` |
 | `checks.<system>.nixos-image-hcloud` | reads the built image: partitions, boot code, contents |
 
 `<system>` is `x86_64-linux` (cx, cpx, ccx servers) or `aarch64-linux`
@@ -75,7 +76,7 @@ The last line of output is the id of the new image. Its labels:
 
 | Label | Value |
 |---|---|
-| `org-image` | `nixos` |
+| `org-image` | `nixos`, or the `--name` given |
 | `arch` | `x86` or `arm` |
 | `release` | the NixOS release, e.g. `27.05` (`--release`) |
 | `rev` | the pkgs commit the script was built from (`--rev`; unset on a dirty tree) |
@@ -142,6 +143,31 @@ and the first `clan machines update` is an ordinary switch.
   then has to be in that configuration: nothing else sets it.
 - `hcloudImage.disk` (default `/dev/sda`) is the disk GRUB's BIOS code
   goes to.
+
+## An image of a whole configuration
+
+For machines nobody deploys to, such as the elastic workers of
+clanServices' `k3s` and `rke2`: the image is the finished machine.
+
+```nix
+packages.worker-image =
+  (self.nixosConfigurations.worker.extendModules {
+    modules = [
+      inputs.org-pkgs.nixosModules.hcloud-image-build
+      {hcloudImage.metadata.enable = false;}
+    ];
+  }).config.system.build.hcloudImage;
+```
+
+- `extendModules` leaves the machine's own system as it is.
+- **The image is as public as its configuration.** A snapshot is readable
+  by everybody with access to the project, so nothing in it may be a
+  secret. An elastic worker gets its secrets from its user data.
+- Upload it under its own name:
+  `nixos-image-hcloud-upload --name worker-image <directory> x86`. Without
+  `--name` it would get the base image's label: stacks would start
+  ordinary servers from it, and `--prune` would count the two together.
+- With `hcloudImage.metadata.enable = false` nothing sets the public IPv6.
 
 ## Tests
 

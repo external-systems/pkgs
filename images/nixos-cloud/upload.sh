@@ -2,16 +2,19 @@
 # Uploads a built image to Hetzner Cloud as a snapshot, or prunes old
 # ones. Builds nothing. The wrapper sets defaultRelease and defaultRev.
 
-selector=org-image=nixos
+name=nixos
 
 usage() {
   cat <<'USAGE'
 nixos-image-hcloud-upload: the org's NixOS image as a Hetzner Cloud snapshot.
 
-  nixos-image-hcloud-upload [--release R] [--rev REV] <image> <x86|arm> [-- <hcloud-upload-image flags>]
-  nixos-image-hcloud-upload --prune [--keep N] <x86|arm>
+  nixos-image-hcloud-upload [--name N] [--release R] [--rev REV] <image> <x86|arm> [-- <hcloud-upload-image flags>]
+  nixos-image-hcloud-upload --prune [--name N] [--keep N] <x86|arm>
 
   <image>      the image file, or the directory `nix build .#nixos-image-hcloud` made
+  --name N     which image this is, the label `org-image` (default: nixos,
+               the base image, which stacks look for). Give any other
+               image its own: --prune only sees images of one name.
   --release R  NixOS release for the label `release` (default: this flake's)
   --rev REV    commit for the label `rev` (default: this flake's, none on a dirty tree)
   --prune      delete this architecture's images, keeping the newest N
@@ -22,7 +25,7 @@ credentials (`varlock run -- nixos-image-hcloud-upload ...`). The upload
 goes through a temporary server (hcloud-upload-image), which costs a
 little. Prints the id of the new image on stdout.
 
-Labels: org-image=nixos, arch=<x86|arm>, release=<R>, rev=<REV>.
+Labels: org-image=<N>, arch=<x86|arm>, release=<R>, rev=<REV>.
 USAGE
 }
 
@@ -41,6 +44,10 @@ while [ $# -gt 0 ]; do
     --help | -h)
       usage
       exit 0
+      ;;
+    --name)
+      name=${2:?--name needs a value}
+      shift 2
       ;;
     --release)
       release=${2:?--release needs a value}
@@ -69,6 +76,11 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+case $name in
+  *[!A-Za-z0-9._-]*) fail "'$name' is not a valid label value" ;;
+esac
+selector=org-image=$name
 
 images() {
   hcloud image list --type snapshot --selector "$selector,arch=$1" \
@@ -130,6 +142,7 @@ for value in "$release" "$rev"; do
 done
 labels="$selector,arch=$arch"
 description="NixOS"
+[ "$name" = nixos ] || description+=" $name"
 if [ -n "$release" ]; then
   labels+=",release=$release"
   description+=" $release"
@@ -147,6 +160,7 @@ hcloud-upload-image upload --image-path "$image" --architecture "$arch" \
 
 # hcloud-upload-image only logs the id; ask for the newest image with
 # our labels.
-id=$(images "$arch" | head -n 1)
+mapfile -t ids < <(images "$arch")
+id=${ids[0]:-}
 [ -n "$id" ] || fail "the upload ended but no image with the labels $selector,arch=$arch exists"
 echo "$id"

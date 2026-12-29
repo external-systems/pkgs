@@ -65,7 +65,7 @@ in {
     (modulesPath + "/profiles/minimal.nix")
   ];
 
-  system.stateVersion = config.system.nixos.release;
+  system.stateVersion = lib.mkDefault config.system.nixos.release;
 
   # `clan machines update` uploads the flake and runs nixos-rebuild on
   # the server: keep nixos-rebuild and flakes, drop the tools only an
