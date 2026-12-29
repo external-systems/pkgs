@@ -3,6 +3,7 @@ final: prev:
   (import ./kubernetes.nix)
   (import ./ifstate.nix)
   (import ./ingress.nix)
+  (import ./tailnet.nix)
   (import ./tools.nix)
   (import ./odoo.nix)
 ])

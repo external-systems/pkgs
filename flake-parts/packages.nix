@@ -30,6 +30,7 @@
       {
         inherit
           (artifactPkgs)
+          headscale_0_30
           ifstate
           dhcpcd
           dhcpcd_latest
