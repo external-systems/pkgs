@@ -132,7 +132,7 @@ jobs:
             access-tokens = github.com=${{ steps.app-token.outputs.token || secrets.NIX_GITHUB_TOKEN || github.token }}
 
       # Unpacked flake inputs and the eval cache, per lock.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/nix
           key: nix-fetcher-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/flake.lock') }}
